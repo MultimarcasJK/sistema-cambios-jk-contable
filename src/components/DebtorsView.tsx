@@ -752,7 +752,7 @@ export function DebtorsView({
                         <td className="p-3 text-slate-600">
                           {acc ? (
                             <span className="inline-flex items-center space-x-1">
-                              <span className="font-semibold">{acc.bank_name}</span>
+                              <span className="font-semibold">{acc.name || acc.bank_name}</span>
                               <span className="text-slate-400 text-[11px]">({acc.currency})</span>
                             </span>
                           ) : (
@@ -958,7 +958,7 @@ export function DebtorsView({
                           .filter((a) => a.currency === paymentCurrency)
                           .map((acc) => (
                             <option key={acc.id} value={acc.id}>
-                              ★ {acc.bank_name} ({acc.currency}) - Saldo: {acc.current_balance.toLocaleString()}
+                              ★ {acc.name || acc.bank_name} ({acc.currency}) - Saldo: {acc.current_balance.toLocaleString()}
                             </option>
                           ))}
                       </optgroup>
@@ -970,7 +970,7 @@ export function DebtorsView({
                           .filter((a) => a.currency !== paymentCurrency)
                           .map((acc) => (
                             <option key={acc.id} value={acc.id}>
-                              {acc.bank_name} ({acc.currency}) - Saldo: {acc.current_balance.toLocaleString()}
+                              {acc.name || acc.bank_name} ({acc.currency}) - Saldo: {acc.current_balance.toLocaleString()}
                             </option>
                           ))}
                       </optgroup>
