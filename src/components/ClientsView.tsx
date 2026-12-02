@@ -1216,7 +1216,7 @@ export function ClientsView({
                           .filter((a) => a.currency === paymentCurrency)
                           .map((acc) => (
                             <option key={acc.id} value={acc.id}>
-                              ★ {acc.bank_name} ({acc.currency}) - Saldo: {acc.current_balance.toLocaleString()}
+                              ★ {acc.name || acc.bank_name} ({acc.currency}) - Saldo: {acc.current_balance.toLocaleString()}
                             </option>
                           ))}
                       </optgroup>
@@ -1227,7 +1227,7 @@ export function ClientsView({
                           .filter((a) => a.currency !== paymentCurrency)
                           .map((acc) => (
                             <option key={acc.id} value={acc.id}>
-                              {acc.bank_name} ({acc.currency}) - Saldo: {acc.current_balance.toLocaleString()}
+                              {acc.name || acc.bank_name} ({acc.currency}) - Saldo: {acc.current_balance.toLocaleString()}
                             </option>
                           ))}
                       </optgroup>
