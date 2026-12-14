@@ -8,6 +8,7 @@ import { AnalyticsView } from '@/components/AnalyticsView';
 import { DetalView } from '@/components/DetalView';
 import { MayorView } from '@/components/MayorView';
 import { SuppliersView } from '@/components/SuppliersView';
+import { PrestamosView } from '@/components/PrestamosView';
 import { TransfersView } from '@/components/TransfersView';
 import { ExpensesView } from '@/components/ExpensesView';
 import { AccountsView } from '@/components/AccountsView';
@@ -388,6 +389,10 @@ export default function Home() {
               suppliers={suppliers}
               onDataChange={refreshData}
             />
+          )}
+
+          {activeTab === 'prestamos' && profile?.rol === 'ADMIN' && (
+            <PrestamosView accounts={accounts} appMode={appMode} dataVersion={dataVersion} onDataChange={refreshData} />
           )}
 
           {activeTab === 'transfers' && (

@@ -63,7 +63,8 @@ export interface StatementMovement {
     | 'SUPPLIER_PAY'
     | 'DEBT_PAY'
     | 'ADJUSTMENT'
-    | 'REMESA';
+    | 'REMESA'
+    | 'PRESTAMO';
   categoryLabel: string;
   description: string;
   thirdParty: string;
@@ -386,6 +387,32 @@ export function AccountStatementModal({
           balanceAfter: 0,
         });
       }
+    });
+
+    // F2. Préstamos y tarjetas: pagos de capital (sale) y desembolsos (entra). Los intereses salen como gasto.
+    [...StorageService.getPrestamos('detal'), ...StorageService.getPrestamos('mayor')].forEach((pr) => {
+      (pr.movimientos || []).forEach((mv) => {
+        if (!mv || mv.anulado || mv.tipo === 'cargo' || mv.account_id !== accId) return;
+        const amt = mv.monto_cuenta || 0;
+        if (amt <= 0) return;
+        const entra = mv.tipo === 'desembolso';
+        items.push({
+          id: `prest-${mv.id}`,
+          date: mv.date,
+          time: mv.created_at ? localTimeOf(mv.created_at) : '',
+          sortKey: `${mv.date || ''} ${mv.created_at ? localTimeOf(mv.created_at) : '00:00'} ${mv.created_at || ''} 2`,
+          type: entra ? 'INGRESO' : 'EGRESO',
+          categoryKey: 'PRESTAMO',
+          categoryLabel: entra ? 'Préstamo recibido' : 'Pago de crédito',
+          description: `${entra ? 'Desembolso de' : 'Pago a'} ${pr.name}${mv.notes ? ` (${mv.notes})` : ''}`,
+          thirdParty: pr.acreedor ? `Acreedor: ${pr.acreedor}` : pr.name,
+          reference: mv.notes || 'S/R',
+          inflow: entra ? amt : 0,
+          outflow: entra ? 0 : amt,
+          netAmount: entra ? amt : -amt,
+          balanceAfter: 0,
+        });
+      });
     });
 
     // G. Cobros de Deudas / Abonos de Clientes Deudores
@@ -1042,6 +1069,7 @@ export function AccountStatementModal({
                   <option value="INCOME">Ingresos Varios</option>
                   <option value="SUPPLIER_BUY">Compras a Proveedores</option>
                   <option value="SUPPLIER_PAY">Pagos a Proveedores</option>
+                  <option value="PRESTAMO">Préstamos y Tarjetas</option>
                   <option value="DEBT_PAY">Abonos de Deudores</option>
                   <option value="ADJUSTMENT">Ajustes de Saldo</option>
                   <option value="REMESA">Remesas</option>

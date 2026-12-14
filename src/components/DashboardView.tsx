@@ -31,6 +31,8 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { localDateStr } from '@/lib/dates';
 import { gananciaRemesasEl } from '@/lib/remesa-profit';
+import { StorageService } from '@/lib/storage';
+import { cuotaDelMes } from '@/lib/prestamos';
 
 interface DashboardProps {
   accounts: Account[];
@@ -142,11 +144,35 @@ export function DashboardView({
     };
   }, [detalTxs, mayorTxs, expenses, remesas, todayStr]);
 
+  // Se relee con cada cambio de cuentas (pagar una cuota mueve una cuenta)
+  const cuotasAviso = useMemo(() => {
+    if (!isAdmin) return [];
+    const mes = todayStr.slice(0, 7);
+    return StorageService.getPrestamos()
+      .map((p) => ({ name: p.name, ...cuotaDelMes(p, mes, todayStr) }))
+      .filter((c) => c.estado === 'vencida' || c.estado === 'por_vencer');
+  }, [isAdmin, todayStr, accounts]);
+
   const totalDebtors = debtors.reduce((sum, d) => sum + (d.current_debt || 0), 0);
   const totalSuppliersDebt = suppliers.reduce((sum, s) => sum + (s.current_debt_usd || 0), 0);
 
   return (
     <div className="space-y-6">
+      {/* Aviso de cuotas de préstamos y tarjetas vencidas o por vencer */}
+      {isAdmin && cuotasAviso.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onNavigate('prestamos')}
+          className="w-full text-left p-3 rounded-xl border text-xs font-semibold bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-300 hover:brightness-95 cursor-pointer"
+        >
+          💳 Cuotas de préstamos y tarjetas:{' '}
+          {cuotasAviso
+            .map((c) => `${c.name} ${c.estado === 'vencida' ? 'VENCIDA' : 'vence'} el ${c.vence}`)
+            .join(' · ')}
+          <span className="underline ml-1">Ver</span>
+        </button>
+      )}
+
       {/* Botones de acción rápida directos */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         {/* Botón Cripto/Dolar oculto */}
