@@ -32,7 +32,7 @@ import { useAuth } from '@/lib/auth-context';
 import { localDateStr } from '@/lib/dates';
 import { gananciaRemesasEl } from '@/lib/remesa-profit';
 import { StorageService } from '@/lib/storage';
-import { cuotaDelMes } from '@/lib/prestamos';
+import { estadoCuotas } from '@/lib/prestamos';
 
 interface DashboardProps {
   accounts: Account[];
@@ -147,9 +147,8 @@ export function DashboardView({
   // Se relee con cada cambio de cuentas (pagar una cuota mueve una cuenta)
   const cuotasAviso = useMemo(() => {
     if (!isAdmin) return [];
-    const mes = todayStr.slice(0, 7);
     return StorageService.getPrestamos()
-      .map((p) => ({ name: p.name, ...cuotaDelMes(p, mes, todayStr) }))
+      .map((p) => ({ name: p.name, ...estadoCuotas(p, todayStr) }))
       .filter((c) => c.estado === 'vencida' || c.estado === 'por_vencer');
   }, [isAdmin, todayStr, accounts]);
 
@@ -167,7 +166,11 @@ export function DashboardView({
         >
           💳 Cuotas de préstamos y tarjetas:{' '}
           {cuotasAviso
-            .map((c) => `${c.name} ${c.estado === 'vencida' ? 'VENCIDA' : 'vence'} el ${c.vence}`)
+            .map((c) =>
+              c.estado === 'vencida'
+                ? `${c.name} ${c.atrasadas.length > 1 ? c.atrasadas.length + ' cuotas VENCIDAS desde' : 'VENCIDA el'} ${c.vence}`
+                : `${c.name} vence el ${c.vence}`
+            )
             .join(' · ')}
           <span className="underline ml-1">Ver</span>
         </button>
