@@ -61,7 +61,7 @@ beforeEach(async () => {
 });
 
 describe('préstamos y tarjetas', () => {
-  it('un pago baja la deuda y la cuenta; los intereses quedan como gasto', () => {
+  it('un pago baja la deuda con el capital y queda completo como gasto', () => {
     const p = nuevoCarro();
     StorageService.addPrestamoMovimiento(p.id, { date: TODAY, tipo: 'pago', capital: 250, account_id: 'B1', monto_cuenta: 250,
       interes_cuenta: 50, interes_usd: 50, es_cuota: true }, MODE);
@@ -70,8 +70,9 @@ describe('préstamos y tarjetas', () => {
     expect(saldo('B1')).toBe(700); // 250 de capital + 50 de intereses
     const gastos = StorageService.getExpenses(MODE);
     expect(gastos).toHaveLength(1);
-    expect(gastos[0].amount).toBe(50);
-    expect(gastos[0].concept).toBe('INTERESES: CARRO');
+    expect(gastos[0].amount).toBe(300); // capital + intereses
+    expect(gastos[0].concept).toBe('CREDITOS: CARRO');
+    expect(gastos[0].account_id).toBe('B1');
     expect(cuotasRestantes(guardado)).toBe(19); // 24 - 4 antes - 1 ahora
   });
 
@@ -123,7 +124,10 @@ describe('préstamos y tarjetas', () => {
       .filter((l) => l.cuenta === 'PRESTAMOS')
       .reduce((s, l) => s + l.haber - l.debe, 0);
     expect(pasivo).toBe(5000 - 250 - 300 + 20);
-    expect(libro.asientos.some((e) => e.lineas.some((l) => l.cuenta === 'GTO_INTERES' && l.debe === 50))).toBe(true);
+    // Cada pago entra completo como gasto, y una sola vez
+    const gastoCreditos = libro.asientos.flatMap((e) => e.lineas).filter((l) => l.cuenta === 'GTO_CREDITOS');
+    expect(gastoCreditos.filter((l) => l.moneda === 'USD').reduce((s, l) => s + l.debe, 0)).toBe(300);
+    expect(gastoCreditos.filter((l) => l.moneda === 'VES').reduce((s, l) => s + l.debe, 0)).toBe(30000);
   });
 
   it('se sube a Supabase y otro equipo lo descarga con sus pagos', async () => {

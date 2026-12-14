@@ -116,6 +116,7 @@ export const PLAN_FIJO: LedgerAccountDef[] = [
   { key: 'APARTE', codigo: '2.1.03', nombre: 'Dinero aparte (otros servicios)', tipo: 'pasivo' },
   { key: 'PRESTAMOS', codigo: '2.2.01', nombre: 'Préstamos, créditos y tarjetas por pagar', tipo: 'pasivo' },
   { key: 'APERTURA', codigo: '3.1.01', nombre: 'Saldos iniciales (capital)', tipo: 'patrimonio' },
+  { key: 'CREDITOS_POR_GASTAR', codigo: '3.1.02', nombre: 'Créditos que se llevan a gasto al pagarlos', tipo: 'patrimonio' },
   { key: 'ING_DETAL', codigo: '4.1.01', nombre: 'Ganancia ventas detal', tipo: 'ingreso' },
   { key: 'ING_MAYOR', codigo: '4.1.02', nombre: 'Ganancia ventas mayor', tipo: 'ingreso' },
   { key: 'ING_REMESAS', codigo: '4.1.03', nombre: 'Ganancia remesas (comisión + diferencial)', tipo: 'ingreso' },
@@ -126,6 +127,7 @@ export const PLAN_FIJO: LedgerAccountDef[] = [
   { key: 'GTO_SERV', codigo: '5.2.02', nombre: 'Servicios (alquiler, luz, internet…)', tipo: 'gasto' },
   { key: 'GTO_NOMINA', codigo: '5.3.01', nombre: 'Nómina', tipo: 'gasto' },
   { key: 'GTO_INTERES', codigo: '5.4.01', nombre: 'Intereses y cargos de préstamos y tarjetas', tipo: 'gasto' },
+  { key: 'GTO_CREDITOS', codigo: '5.4.02', nombre: 'Pagos de préstamos, créditos y tarjetas', tipo: 'gasto' },
   { key: 'AJUSTES', codigo: '5.9.01', nombre: 'Faltantes y ajustes en contra', tipo: 'gasto' },
   { key: 'PUENTE', codigo: '9.9.01', nombre: 'Puente cambiario', tipo: 'orden' },
 ];
@@ -186,6 +188,7 @@ function expenseAccount(exp: Expense): string {
   if (concept.startsWith('NÓMINA') || concept.startsWith('NOMINA')) return 'GTO_NOMINA';
   if (concept.startsWith('SERVICIOS')) return 'GTO_SERV';
   if (concept.startsWith('INTERESES')) return 'GTO_INTERES';
+  if (concept.startsWith('CREDITOS')) return 'GTO_CREDITOS';
   return 'GTO_OPER';
 }
 
@@ -530,15 +533,16 @@ export function buildLedger(src: LedgerSources): Ledger {
     });
   });
 
-  // 10. Préstamos y tarjetas: deuda inicial, desembolsos, cargos y pagos de capital.
-  // Los intereses pagados ya entran como gasto (concepto INTERESES) desde Ingresos/Gastos.
+  // 10. Préstamos y tarjetas. Lo que se debe no es gasto todavía: queda contra "Créditos que se llevan a
+  // gasto al pagarlos". Cada pago entra completo como gasto (concepto CREDITOS) desde Ingresos/Gastos
+  // y aquí solo baja la deuda contra esa misma cuenta, así no se cuenta dos veces.
   (['detal', 'mayor'] as AppMode[]).forEach((unidad) => {
     (src.byMode[unidad]?.prestamos || []).forEach((p) => {
       if (!p || p.deleted) return;
       const ini = Number(p.saldo_inicial) || 0;
       if (Math.abs(ini) >= EPS) {
         const li: LedgerLine[] = [];
-        push(li, 'APERTURA', p.currency, ini);
+        push(li, 'CREDITOS_POR_GASTAR', p.currency, ini);
         push(li, 'PRESTAMOS', p.currency, -ini, p.name);
         add(
           { id: 'as-' + p.id + '-ini', fecha: p.fecha_inicio || localDateOf(p.created_at), orden: '00:00:01', unidad, origen: 'prestamo', origenId: p.id, descripcion: `Deuda inicial ${p.name}` },
@@ -552,14 +556,15 @@ export function buildLedger(src: LedgerSources): Ledger {
         let desc = '';
         if (mv.tipo === 'pago') {
           push(lm, 'PRESTAMOS', p.currency, mv.capital || 0, p.name);
-          if (acc) push(lm, acc.key, acc.moneda, -(mv.monto_cuenta || 0));
+          if (mv.gasto_completo) push(lm, 'CREDITOS_POR_GASTAR', p.currency, -(mv.capital || 0));
+          else if (acc) push(lm, acc.key, acc.moneda, -(mv.monto_cuenta || 0));
           desc = `Pago ${p.name}`;
         } else if (mv.tipo === 'desembolso') {
           if (acc) push(lm, acc.key, acc.moneda, mv.monto_cuenta || 0);
           push(lm, 'PRESTAMOS', p.currency, -(mv.capital || 0), p.name);
           desc = `Desembolso ${p.name}`;
         } else {
-          push(lm, mv.cargo_tipo === 'interes' ? 'GTO_INTERES' : 'GTO_OPER', p.currency, mv.capital || 0);
+          push(lm, 'CREDITOS_POR_GASTAR', p.currency, mv.capital || 0);
           push(lm, 'PRESTAMOS', p.currency, -(mv.capital || 0), p.name);
           desc = `${mv.cargo_tipo === 'interes' ? 'Intereses cargados' : 'Consumo'} ${p.name}`;
         }

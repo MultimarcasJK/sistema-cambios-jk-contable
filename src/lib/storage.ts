@@ -4375,7 +4375,7 @@ export const StorageService = {
     return true;
   },
 
-  // Registra un pago, un cargo o un desembolso. Mueve la cuenta y, si hay intereses, crea el gasto.
+  // Registra un pago, un cargo o un desembolso. Un pago queda completo como gasto (que saca el dinero de la cuenta).
   addPrestamoMovimiento(
     prestamoId: string,
     mov: Omit<PrestamoMovimiento, 'id' | 'created_at' | 'updated_at' | 'expense_id'>,
@@ -4401,24 +4401,32 @@ export const StorageService = {
     }
     const acc = tocaCuenta ? this.getAccounts(m).find((a) => a.id === mov.account_id) : undefined;
 
-    if (tocaCuenta && (nuevo.monto_cuenta || 0) > 0) {
-      this.updateAccountBalance(nuevo.account_id!, mov.tipo === 'pago' ? -(nuevo.monto_cuenta || 0) : nuevo.monto_cuenta || 0, m);
-    }
-    if (mov.tipo === 'pago' && tocaCuenta && (nuevo.interes_cuenta || 0) > 0) {
-      const exp = this.addExpense(
-        {
-          date: mov.date,
-          type: 'egreso',
-          description: `[INTERESES] ${p.name}${p.acreedor ? ' - ' + p.acreedor : ''}`,
-          amount: nuevo.interes_cuenta || 0,
-          currency: acc?.currency || p.currency,
-          concept: 'INTERESES: ' + p.name,
-          account_id: nuevo.account_id,
-          amount_usd: nuevo.interes_usd || 0,
-        },
-        m
-      );
-      nuevo.expense_id = exp.id;
+    if (mov.tipo === 'pago' && tocaCuenta) {
+      // Todo el pago (capital + intereses) queda como un gasto en Ingresos/Gastos; ese gasto saca el dinero de la cuenta.
+      const total = Number(((nuevo.monto_cuenta || 0) + (nuevo.interes_cuenta || 0)).toFixed(4));
+      if (total > 0) {
+        const interes = nuevo.interes_cuenta || 0;
+        const exp = this.addExpense(
+          {
+            date: mov.date,
+            type: 'egreso',
+            description:
+              `[PAGO CRÉDITO] ${p.name}${p.acreedor ? ' - ' + p.acreedor : ''}` +
+              (interes > 0 ? ` (intereses ${interes})` : '') +
+              (nuevo.notes ? ' - ' + nuevo.notes : ''),
+            amount: total,
+            currency: acc?.currency || p.currency,
+            concept: 'CREDITOS: ' + p.name,
+            account_id: nuevo.account_id,
+            amount_usd: nuevo.pago_usd || 0,
+          },
+          m
+        );
+        nuevo.expense_id = exp.id;
+        nuevo.gasto_completo = true;
+      }
+    } else if (tocaCuenta && (nuevo.monto_cuenta || 0) > 0) {
+      this.updateAccountBalance(nuevo.account_id!, nuevo.monto_cuenta || 0, m);
     }
 
     const fresh = this.getAllPrestamos(m).find((x) => x.id === prestamoId) || p;
@@ -4442,7 +4450,7 @@ export const StorageService = {
     const mov = p?.movimientos.find((x) => x.id === movId);
     if (!p || !mov || mov.anulado) return;
     if (mov.account_id) this.assertDayOpen(mov.date, m, 'anular un pago de crédito');
-    if (mov.account_id && (mov.monto_cuenta || 0) > 0) {
+    if (!mov.gasto_completo && mov.account_id && (mov.monto_cuenta || 0) > 0) {
       this.updateAccountBalance(mov.account_id, mov.tipo === 'pago' ? mov.monto_cuenta || 0 : -(mov.monto_cuenta || 0), m);
     }
     if (mov.expense_id) await this.deleteExpense(mov.expense_id, m);
