@@ -111,3 +111,71 @@ export function unirPrestamos(local: Prestamo[], remoto: Prestamo[]): { merged: 
   });
   return { merged: Array.from(byId.values()), subir };
 }
+
+export interface FilaEstadoCuenta {
+  id: string;
+  date: string;
+  concepto: string;
+  cargo: number; // sube la deuda (moneda del crédito)
+  abono: number; // baja la deuda (moneda del crédito)
+  saldo: number; // deuda después de este movimiento
+  interes?: number; // intereses pagados aparte (moneda de la cuenta)
+  account_id?: string;
+  notes?: string;
+  movId?: string; // id del movimiento (para anular); la fila inicial no tiene
+}
+
+export interface EstadoCuentaPrestamo {
+  saldoAnterior: number; // deuda al empezar el período
+  filas: FilaEstadoCuenta[];
+  totalCargos: number;
+  totalAbonos: number;
+  totalIntereses: number; // en moneda de la cuenta; solo se suman si todas las cuentas son de la misma moneda
+  saldoFinal: number;
+}
+
+export function conceptoMovimiento(m: PrestamoMovimiento): string {
+  if (m.tipo === 'pago') return m.es_cuota === false ? 'Abono extra' : 'Pago de cuota';
+  if (m.tipo === 'desembolso') return 'Préstamo recibido';
+  return m.cargo_tipo === 'interes' ? 'Intereses cargados' : 'Compra / cargo';
+}
+
+// Estado de cuenta del crédito, como el de un banco: cada movimiento con la deuda que queda.
+// desde / hasta (YYYY-MM-DD) son opcionales; lo anterior a "desde" entra en el saldo anterior.
+export function estadoDeCuentaPrestamo(p: Prestamo, desde?: string, hasta?: string): EstadoCuentaPrestamo {
+  const ini = Number(p.saldo_inicial) || 0;
+  const todos: FilaEstadoCuenta[] = [
+    { id: 'ini', date: p.fecha_inicio || (p.created_at || '').slice(0, 10), concepto: 'Deuda al anotarlo', cargo: ini > 0 ? ini : 0, abono: ini < 0 ? -ini : 0, saldo: 0, notes: p.notes },
+    ...movimientosActivos(p)
+      .slice()
+      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.created_at || '').localeCompare(b.created_at || ''))
+      .map((m) => ({
+        id: m.id,
+        movId: m.id,
+        date: m.date,
+        concepto: conceptoMovimiento(m),
+        cargo: m.tipo === 'pago' ? 0 : m.capital || 0,
+        abono: m.tipo === 'pago' ? m.capital || 0 : 0,
+        saldo: 0,
+        interes: m.interes_cuenta || undefined,
+        account_id: m.account_id,
+        notes: m.notes,
+      })),
+  ];
+  let saldo = 0;
+  todos.forEach((f) => {
+    saldo = r2(saldo + f.cargo - f.abono);
+    f.saldo = saldo;
+  });
+  const antes = desde ? todos.filter((f) => f.date < desde) : [];
+  const saldoAnterior = antes.length ? antes[antes.length - 1].saldo : 0;
+  const filas = todos.filter((f) => (!desde || f.date >= desde) && (!hasta || f.date <= hasta));
+  return {
+    saldoAnterior,
+    filas,
+    totalCargos: r2(filas.reduce((s, f) => s + f.cargo, 0)),
+    totalAbonos: r2(filas.reduce((s, f) => s + f.abono, 0)),
+    totalIntereses: r2(filas.reduce((s, f) => s + (f.interes || 0), 0)),
+    saldoFinal: filas.length ? filas[filas.length - 1].saldo : saldoAnterior,
+  };
+}
