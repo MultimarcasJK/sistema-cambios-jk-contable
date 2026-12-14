@@ -12,7 +12,8 @@ import {
   TIPOS_PRESTAMO,
   tipoLabel,
   saldoPrestamo,
-  cuotaDelMes,
+  estadoCuotas,
+  nombreMesCorto,
   cuotasPagadas,
   cuotasRestantes,
   totalesPorMoneda,
@@ -44,6 +45,7 @@ const formVacio = {
   dia_pago: '',
   total_cuotas: '',
   cuotas_pagadas_antes: '',
+  pendiente_desde: '',
   tasa_anual: '',
   limite: '',
   account_id: '',
@@ -96,7 +98,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
   const filas = useMemo(
     () =>
       prestamos
-        .map((p) => ({ p, saldo: saldoPrestamo(p), cuota: cuotaDelMes(p, mes, hoy) }))
+        .map((p) => ({ p, saldo: saldoPrestamo(p), cuota: estadoCuotas(p, hoy) }))
         .sort((a, b) => {
           const orden: Record<EstadoCuota, number> = { vencida: 0, por_vencer: 1, pendiente: 2, sin_cuota: 3, pagada: 4, saldado: 5 };
           return orden[a.cuota.estado] - orden[b.cuota.estado] || (a.cuota.vence || '').localeCompare(b.cuota.vence || '') || a.p.name.localeCompare(b.p.name);
@@ -110,9 +112,10 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
   const porVencer = filas.filter((f) => f.cuota.estado === 'por_vencer');
   const cuotasMes = filas.filter((f) => ['vencida', 'por_vencer', 'pendiente'].includes(f.cuota.estado));
   const cuotasMesPorMoneda = cuotasMes.reduce<Record<string, number>>((acc, f) => {
-    acc[f.p.currency] = (acc[f.p.currency] || 0) + (f.p.cuota || 0);
+    if (f.cuota.montoPorPagar > 0) acc[f.p.currency] = (acc[f.p.currency] || 0) + f.cuota.montoPorPagar;
     return acc;
   }, {});
+  const totalAtrasadas = vencidas.reduce((s, f) => s + f.cuota.atrasadas.length, 0);
 
   // ── Crear / editar crédito ──
   const abrirNuevo = () => {
@@ -133,6 +136,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
       dia_pago: p.dia_pago ? String(p.dia_pago) : '',
       total_cuotas: p.total_cuotas ? String(p.total_cuotas) : '',
       cuotas_pagadas_antes: p.cuotas_pagadas_antes ? String(p.cuotas_pagadas_antes) : '',
+      pendiente_desde: p.pendiente_desde || '',
       tasa_anual: p.tasa_anual ? String(p.tasa_anual) : '',
       limite: p.limite ? formatInputNumber(String(p.limite)) : '',
       account_id: p.account_id || '',
@@ -164,6 +168,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
         dia_pago: dia,
         total_cuotas: form.total_cuotas ? parseInt(form.total_cuotas, 10) || undefined : undefined,
         cuotas_pagadas_antes: form.cuotas_pagadas_antes ? parseInt(form.cuotas_pagadas_antes, 10) || undefined : undefined,
+        pendiente_desde: form.pendiente_desde || undefined,
         tasa_anual: num(form.tasa_anual),
         limite: num(form.limite),
         account_id: form.account_id || undefined,
@@ -316,9 +321,9 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
     );
   };
 
-  const badgeCuota = (estado: EstadoCuota, vence?: string) => {
+  const badgeCuota = (estado: EstadoCuota, vence?: string, atrasadas = 0) => {
     const map: Record<EstadoCuota, { cls: string; icon: React.ReactNode; txt: string } | null> = {
-      vencida: { cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300', icon: <AlertCircle className="w-3 h-3" />, txt: `Cuota vencida (${vence})` },
+      vencida: { cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300', icon: <AlertCircle className="w-3 h-3" />, txt: atrasadas > 1 ? `${atrasadas} cuotas vencidas (desde ${vence})` : `Cuota vencida (${vence})` },
       por_vencer: { cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300', icon: <Clock className="w-3 h-3" />, txt: `Vence el ${vence}` },
       pendiente: { cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300', icon: <Clock className="w-3 h-3" />, txt: `Cuota del mes: ${vence}` },
       pagada: { cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300', icon: <CheckCircle2 className="w-3 h-3" />, txt: 'Cuota del mes pagada' },
@@ -369,7 +374,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
             <span className={`text-[10px] ${muted}`}>{filas.length - saldados} créditos con saldo</span>
           </div>
           <div className={`p-3 rounded-xl border ${isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-amber-50/60 border-amber-100'}`}>
-            <span className="text-[11px] font-bold uppercase text-amber-600 dark:text-amber-400 block">Cuotas por pagar este mes</span>
+            <span className="text-[11px] font-bold uppercase text-amber-600 dark:text-amber-400 block">Cuotas por pagar (atrasadas + mes)</span>
             <div className="text-sm font-black font-mono">
               {cuotasMes.length === 0
                 ? 'Ninguna'
@@ -381,8 +386,10 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
           </div>
           <div className={`p-3 rounded-xl border ${isDark ? 'bg-slate-800/80 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
             <span className="text-[11px] font-bold uppercase text-rose-600 dark:text-rose-400 block">Vencidas</span>
-            <div className="text-lg font-black font-mono">{vencidas.length}</div>
-            <span className={`text-[10px] ${muted}`}>{porVencer.length} vencen en los próximos 5 días</span>
+            <div className="text-lg font-black font-mono">{totalAtrasadas}</div>
+            <span className={`text-[10px] ${muted}`}>
+              Cuotas sin pagar en {vencidas.length} crédito(s) · {porVencer.length} vencen en 5 días
+            </span>
           </div>
         </div>
 
@@ -392,7 +399,17 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
               <div key={f.p.id} className="flex items-center gap-2 p-2.5 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-900">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span className="flex-1">
-                  La cuota de <b>{f.p.name}</b> venció el {f.cuota.vence} ({f.p.currency} {fmt(f.p.cuota || 0)}).
+                  {f.cuota.atrasadas.length > 1 ? (
+                    <>
+                      <b>{f.p.name}</b>: {f.cuota.atrasadas.length} cuotas vencidas sin pagar ({f.cuota.atrasadas.map(nombreMesCorto).join(', ')})
+                      {f.cuota.montoAtrasado > 0 ? `, unos ${f.p.currency} ${fmt(f.cuota.montoAtrasado)}` : ''}.
+                    </>
+                  ) : (
+                    <>
+                      La cuota de <b>{f.p.name}</b> venció el {f.cuota.vence}
+                      {f.p.cuota ? ` (${f.p.currency} ${fmt(f.p.cuota)})` : ''}.
+                    </>
+                  )}
                 </span>
                 <button type="button" onClick={() => abrirMov(f.p, 'pago')} className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer">
                   Pagar
@@ -403,7 +420,8 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
               <div key={f.p.id} className="flex items-center gap-2 p-2.5 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900">
                 <Clock className="w-4 h-4 shrink-0" />
                 <span className="flex-1">
-                  La cuota de <b>{f.p.name}</b> vence el {f.cuota.vence} ({f.p.currency} {fmt(f.p.cuota || 0)}).
+                  La cuota de <b>{f.p.name}</b> vence el {f.cuota.vence}
+                  {f.p.cuota ? ` (${f.p.currency} ${fmt(f.p.cuota)})` : ''}.
                 </span>
               </div>
             ))}
@@ -483,6 +501,11 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
               </>
             )}
             <div>
+              <label className={label}>¿Atrasado? Primera cuota sin pagar</label>
+              <input type="month" value={form.pendiente_desde} onChange={(e) => setForm({ ...form, pendiente_desde: e.target.value })} className={input} />
+              <p className={`text-[10px] mt-0.5 ${muted}`}>Déjalo vacío si estás al día</p>
+            </div>
+            <div>
               <label className={label}>Interés anual (%)</label>
               <input type="text" inputMode="decimal" placeholder="Ej. 18" value={form.tasa_anual} onChange={(e) => setForm({ ...form, tasa_anual: formatInputNumber(e.target.value) })} className={input} />
             </div>
@@ -555,7 +578,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
                       {p.currency} {fmt(saldo)}
                     </div>
                   </div>
-                  {badgeCuota(cuota.estado, cuota.vence)}
+                  {badgeCuota(cuota.estado, cuota.vence, cuota.atrasadas.length)}
                 </div>
 
                 <div className={`grid grid-cols-2 gap-2 text-[11px] ${muted}`}>

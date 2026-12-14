@@ -32,7 +32,7 @@ vi.mock('../src/lib/supabase-sync', () => {
 import { StorageService } from '@/lib/storage';
 import { setActor } from '@/lib/actor';
 import { buildLedger, entryIsBalanced } from '@/lib/ledger';
-import { cuotaDelMes, cuotasRestantes, estadoDeCuentaPrestamo, saldoPrestamo, totalesPorMoneda, unirPrestamos } from '@/lib/prestamos';
+import { cuotaDelMes, cuotasRestantes, estadoCuotas, estadoDeCuentaPrestamo, saldoPrestamo, totalesPorMoneda, unirPrestamos } from '@/lib/prestamos';
 import { Prestamo } from '@/types';
 
 const MODE = 'mayor' as const;
@@ -188,5 +188,33 @@ describe('lógica de cuotas y unión', () => {
     expect(feb.totalAbonos).toBe(100);
     expect(feb.totalIntereses).toBe(15);
     expect(feb.saldoFinal).toBe(850);
+  });
+
+  it('cuotas atrasadas de varios meses: sep a dic sin pagar', () => {
+    const atrasado = { ...base, dia_pago: 10, pendiente_desde: '2026-09', created_at: '2026-12-14T15:00:00Z' };
+    const e = estadoCuotas(atrasado, '2026-12-14');
+    expect(e.estado).toBe('vencida');
+    expect(e.atrasadas).toEqual(['2026-09', '2026-10', '2026-11', '2026-12']);
+    expect(e.vence).toBe('2026-09-10');
+    expect(e.montoAtrasado).toBe(400);
+    // Antes del día 10 de diciembre, la de diciembre todavía no está vencida
+    const antes = estadoCuotas(atrasado, '2026-12-05');
+    expect(antes.atrasadas).toEqual(['2026-09', '2026-10', '2026-11']);
+    expect(antes.montoPorPagar).toBe(400);
+    // Dos pagos cubren septiembre y octubre
+    const pago = (id: string) => ({ id, date: '2026-12-14', tipo: 'pago' as const, capital: 100, created_at: '', updated_at: '' });
+    const conPagos = { ...atrasado, movimientos: [pago('a'), pago('b')] };
+    expect(estadoCuotas(conPagos, '2026-12-14').atrasadas).toEqual(['2026-11', '2026-12']);
+    // Pagando las cuatro queda al día
+    const alDia = { ...atrasado, movimientos: ['a', 'b', 'c', 'd'].map(pago) };
+    expect(estadoCuotas(alDia, '2026-12-14').estado).toBe('pagada');
+  });
+
+  it('sin atraso indicado solo cuenta desde que se anotó el crédito', () => {
+    const nuevo = { ...base, dia_pago: 20, created_at: '2026-12-14T15:00:00Z', fecha_inicio: '2024-01-01' };
+    const e = estadoCuotas(nuevo, '2026-12-14');
+    expect(e.atrasadas).toEqual([]);
+    expect(e.estado).toBe('pendiente');
+    expect(estadoCuotas(nuevo, '2026-12-16').estado).toBe('por_vencer');
   });
 });

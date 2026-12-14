@@ -434,6 +434,7 @@ export interface Prestamo {
   dia_pago?: number; // 1-31
   total_cuotas?: number;
   cuotas_pagadas_antes?: number; // cuotas que ya se habían pagado antes de anotarlo
+  pendiente_desde?: string; // YYYY-MM: mes de la primera cuota que no se ha pagado (si hay atraso)
   tasa_anual?: number; // % de interés anual (informativo)
   limite?: number; // límite de la tarjeta de crédito
   account_id?: string; // cuenta de donde se paga normalmente

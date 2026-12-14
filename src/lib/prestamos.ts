@@ -62,6 +62,59 @@ export function cuotaDelMes(p: Prestamo, mes: string, hoy: string): CuotaDelMes 
   return { estado: dias <= 5 ? 'por_vencer' : 'pendiente', vence, pagos };
 }
 
+const mesSiguiente = (mes: string): string => {
+  const [y, m] = mes.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+};
+
+export const nombreMesCorto = (mes: string): string => {
+  const [y, m] = mes.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+};
+
+export interface EstadoCuotas {
+  estado: EstadoCuota;
+  vence?: string; // la cuota más vieja sin pagar, o la del mes
+  atrasadas: string[]; // meses (YYYY-MM) con la cuota vencida y sin pagar, del más viejo al más nuevo
+  montoAtrasado: number; // atrasadas × cuota (aproximado si la cuota cambia)
+  montoPorPagar: number; // atrasado + la cuota del mes si todavía no vence y no está pagada
+}
+
+// Todas las cuotas: cuenta cada mes desde "pendiente_desde" (o desde que se anotó el crédito) y
+// los pagos marcados como cuota cubren primero los meses más viejos.
+export function estadoCuotas(p: Prestamo, hoy: string): EstadoCuotas {
+  const vacio = { atrasadas: [] as string[], montoAtrasado: 0, montoPorPagar: 0 };
+  const mesHoy = hoy.slice(0, 7);
+  if (saldoPrestamo(p) <= 0.005) return { estado: 'saldado', ...vacio };
+  if (!p.dia_pago) return { estado: 'sin_cuota', ...vacio };
+  const dia = p.dia_pago;
+  const cuota = Number(p.cuota) || 0;
+  const desde = p.pendiente_desde || (p.created_at || hoy).slice(0, 7);
+
+  const vencidos: string[] = [];
+  for (let m = desde; m <= mesHoy; m = mesSiguiente(m)) {
+    if (hoy > venceEn(m, dia)) vencidos.push(m);
+  }
+  const pagados = movimientosActivos(p).filter((m) => m.tipo === 'pago' && m.es_cuota !== false && (m.date || '') >= desde + '-01').length;
+  let atrasadas = vencidos.slice(pagados);
+  const rest = cuotasRestantes(p);
+  if (rest !== null) atrasadas = atrasadas.slice(0, rest);
+  const montoAtrasado = r2(atrasadas.length * cuota);
+
+  // La cuota de este mes, si todavía no vence
+  const venceHoy = venceEn(mesHoy, dia);
+  const mesNoVence = desde <= mesHoy && !vencidos.includes(mesHoy);
+  const mesCubierto = !mesNoVence || pagados > vencidos.length || rest === 0;
+  const montoPorPagar = r2(montoAtrasado + (mesNoVence && !mesCubierto ? cuota : 0));
+
+  if (atrasadas.length > 0) return { estado: 'vencida', vence: venceEn(atrasadas[0], dia), atrasadas, montoAtrasado, montoPorPagar };
+  if (mesNoVence && !mesCubierto) {
+    const dias = (new Date(venceHoy + 'T00:00:00').getTime() - new Date(hoy + 'T00:00:00').getTime()) / 86400000;
+    return { estado: dias <= 5 ? 'por_vencer' : 'pendiente', vence: venceHoy, atrasadas, montoAtrasado, montoPorPagar };
+  }
+  return { estado: 'pagada', vence: venceHoy, atrasadas, montoAtrasado, montoPorPagar };
+}
+
 // Total adeudado por moneda (solo créditos con saldo pendiente)
 export function totalesPorMoneda(prestamos: Prestamo[]): Record<string, number> {
   const out: Record<string, number> = {};
