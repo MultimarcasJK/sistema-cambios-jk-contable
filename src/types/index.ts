@@ -397,6 +397,54 @@ export interface GastoFijo {
 
 
 
+// ─── Préstamos, créditos y tarjetas de crédito (lo que la empresa debe) ───
+export type PrestamoTipo = 'carro' | 'banco' | 'tdc' | 'otro';
+// pago: sale dinero de una cuenta y baja la deuda (los intereses van aparte como gasto)
+// cargo: la deuda sube sin mover cuentas (compra con la tarjeta, intereses que cobra el banco)
+// desembolso: el banco deposita el préstamo en una cuenta (entra dinero y sube la deuda)
+export type PrestamoMovTipo = 'pago' | 'cargo' | 'desembolso';
+
+export interface PrestamoMovimiento {
+  id: string;
+  date: string; // YYYY-MM-DD
+  tipo: PrestamoMovTipo;
+  capital: number; // en la moneda del crédito: cuánto baja (pago) o sube (cargo/desembolso) la deuda
+  account_id?: string;
+  monto_cuenta?: number; // lo que sale (pago) o entra (desembolso) de la cuenta, en su moneda, sin intereses
+  interes_cuenta?: number; // intereses pagados en la moneda de la cuenta (se guardan como gasto)
+  interes_usd?: number;
+  expense_id?: string; // gasto de intereses en Ingresos/Gastos
+  cargo_tipo?: 'consumo' | 'interes';
+  es_cuota?: boolean; // el pago es la cuota del mes (cuenta para "cuota X de N")
+  notes?: string;
+  created_at: string;
+  updated_at: string;
+  anulado?: boolean;
+}
+
+export interface Prestamo {
+  id: string;
+  name: string;
+  tipo: PrestamoTipo;
+  acreedor?: string; // banco o persona a quien se le debe
+  currency: Currency;
+  saldo_inicial: number; // lo que se debía al anotarlo en el sistema
+  fecha_inicio: string;
+  cuota?: number; // cuota mensual en la moneda del crédito
+  dia_pago?: number; // 1-31
+  total_cuotas?: number;
+  cuotas_pagadas_antes?: number; // cuotas que ya se habían pagado antes de anotarlo
+  tasa_anual?: number; // % de interés anual (informativo)
+  limite?: number; // límite de la tarjeta de crédito
+  account_id?: string; // cuenta de donde se paga normalmente
+  notes?: string;
+  movimientos: PrestamoMovimiento[];
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  deleted?: boolean;
+}
+
 // ─── Contabilidad: ajustes de saldo y bitácora de auditoría ───
 
 export interface BalanceAdjustment {

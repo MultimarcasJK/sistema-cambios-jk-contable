@@ -26,6 +26,8 @@ import {
   Remitente,
   Beneficiario,
   GastoFijo,
+  Prestamo,
+  PrestamoMovimiento,
 } from '@/types';
 import {
   INITIAL_ACCOUNTS,
@@ -47,6 +49,7 @@ import { recordTime } from './order';
 import { isActorAdmin, getActor } from './actor';
 import { isIncognito } from './incognito';
 import { unirGastosFijos } from './gastos-fijos';
+import { unirPrestamos, movimientosActivos, saldoPrestamo } from './prestamos';
 import type { LedgerSources } from './ledger';
 import {
   DebtorOutboxEntry,
@@ -518,7 +521,7 @@ const syncEnCurso: Partial<Record<AppMode, Promise<void>>> = {};
 const syncEnCola: Partial<Record<AppMode, Promise<void>>> = {};
 
 export type SyncPart =
-  | 'Adjustments' | 'AuditEntries' | 'Remesas' | 'Remitentes' | 'GastosFijos' | 'Accounts' | 'Clients'
+  | 'Adjustments' | 'AuditEntries' | 'Remesas' | 'Remitentes' | 'GastosFijos' | 'Prestamos' | 'Accounts' | 'Clients'
   | 'Suppliers' | 'Transfers' | 'Expenses' | 'Closures' | 'TransactionsDetal' | 'TransactionsMayor'
   | 'Debtors' | 'DebtPayments' | 'SupplierPurchases' | 'SupplierPayments' | 'Employees'
   | 'PayrollPayments' | 'ServiceExpenses';
@@ -544,6 +547,7 @@ export function syncPartsForTable(table: string): SyncPart[] | null {
     remesas: ['Remesas', 'Accounts', 'Suppliers', 'SupplierPurchases', 'SupplierPayments'],
     remitentes: ['Remitentes'],
     gastos_fijos: ['GastosFijos'],
+    prestamos: ['Prestamos', 'Accounts', 'Expenses'],
     empleados: ['Employees'],
     pagos_nomina: ['PayrollPayments', 'Employees', 'Accounts'],
     gastos_servicios: ['ServiceExpenses', 'Accounts'],
@@ -641,6 +645,11 @@ export const StorageService = {
     const m = mode || this.getAppMode();
     return 'cambiosjk_' + m + '_remitentes_v1';
   },
+  getPrestamosKey(mode?: AppMode): string {
+    const m = mode || this.getAppMode();
+    return 'cambiosjk_' + m + '_prestamos_v1';
+  },
+
   getGastosFijosKey(mode?: AppMode): string {
     const m = mode || this.getAppMode();
     return 'cambiosjk_' + m + '_gastos_fijos_v1';
@@ -873,13 +882,21 @@ export const StorageService = {
     try {
       // Enviar primero lo pendiente para no descargar filas que ya se borraron aquí
       if (!only || only.has('Debtors') || only.has('DebtPayments')) await flushDebtorOutbox().catch(() => {});
-      const [remoteAdjustments, remoteAudit, remoteRemesas, remoteRemitentes, remoteGastosFijos] = await Promise.all([
+      const [remoteAdjustments, remoteAudit, remoteRemesas, remoteRemitentes, remoteGastosFijos, remotePrestamos] = await Promise.all([
         pick('Adjustments', () => SupabaseSyncService.fetchAdjustments(m)),
         pick('AuditEntries', () => SupabaseSyncService.fetchAuditEntries(m)),
         pick('Remesas', () => SupabaseSyncService.fetchRemesas(m)),
         pick('Remitentes', () => SupabaseSyncService.fetchRemitentes(m)),
         pick('GastosFijos', () => SupabaseSyncService.fetchGastosFijos(m)),
+        pick('Prestamos', () => SupabaseSyncService.fetchPrestamos(m)),
       ]);
+      if (remotePrestamos !== null) {
+        const { merged, subir } = unirPrestamos(this.getAllPrestamos(m), remotePrestamos);
+        subir.forEach((p) => {
+          SupabaseSyncService.upsertPrestamo(p, m).catch(() => {});
+        });
+        saveToStorage(this.getPrestamosKey(m), merged);
+      }
       if (remoteGastosFijos !== null) {
         const { merged, subir } = unirGastosFijos(this.getAllGastosFijos(m), remoteGastosFijos);
         subir.forEach((f) => {
@@ -1751,6 +1768,7 @@ export const StorageService = {
         debtPayments: this.getDebtPayments(mm).filter(Boolean),
         adjustments: this.getAdjustments(mm).filter(Boolean),
         remesas: this.getRemesas(mm).filter(Boolean),
+        prestamos: this.getAllPrestamos(mm).filter(Boolean),
       };
     });
     return { accounts, byMode };
@@ -4298,6 +4316,152 @@ export const StorageService = {
       entity: 'gasto_fijo',
       entityId: id,
       summary: `Gasto fijo ${cur.name} eliminado (los pagos anteriores se conservan)`,
+    });
+  },
+
+  // ── Préstamos, créditos de carro, préstamos bancarios y tarjetas de crédito ──
+  // Incluye los borrados (deleted: true) para que el borrado llegue a los demás equipos.
+  getAllPrestamos(mode?: AppMode): Prestamo[] {
+    const m = mode || this.getAppMode();
+    return getFromStorage<Prestamo[]>(this.getPrestamosKey(m), []).filter(Boolean);
+  },
+
+  getPrestamos(mode?: AppMode): Prestamo[] {
+    return this.getAllPrestamos(mode).filter((p) => !p.deleted);
+  },
+
+  guardarPrestamoInterno(p: Prestamo, m: AppMode): Prestamo {
+    const all = this.getAllPrestamos(m);
+    saveToStorage(this.getPrestamosKey(m), [p, ...all.filter((x) => x.id !== p.id)]);
+    SupabaseSyncService.upsertPrestamo(p, m).catch(() => {});
+    return p;
+  },
+
+  // Crea o edita los datos del crédito (no toca sus movimientos)
+  savePrestamo(
+    data: Omit<Prestamo, 'id' | 'created_at' | 'updated_at' | 'movimientos'> & { id?: string },
+    mode?: AppMode
+  ): Prestamo {
+    const m = mode || this.getAppMode();
+    const now = new Date().toISOString();
+    const prev = data.id ? this.getAllPrestamos(m).find((p) => p.id === data.id) : undefined;
+    const prestamo: Prestamo = {
+      ...prev,
+      ...data,
+      movimientos: prev?.movimientos || [],
+      id: prev?.id || 'prest-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      created_at: prev?.created_at || now,
+      updated_at: now,
+    };
+    this.guardarPrestamoInterno(prestamo, m);
+    AuditService.log({
+      mode: m,
+      action: prev ? 'editar' : 'crear',
+      entity: 'prestamo',
+      entityId: prestamo.id,
+      summary: `Crédito ${prestamo.name} ${prev ? 'actualizado' : 'creado'}: debe ${prestamo.currency} ${prestamo.saldo_inicial} al inicio`,
+    });
+    return prestamo;
+  },
+
+  // Solo se puede borrar si no tiene pagos ni desembolsos que movieron cuentas (anúlalos antes)
+  deletePrestamo(id: string, mode?: AppMode): boolean {
+    const m = mode || this.getAppMode();
+    const cur = this.getAllPrestamos(m).find((p) => p.id === id);
+    if (!cur) return false;
+    if (movimientosActivos(cur).some((x) => x.tipo !== 'cargo')) return false;
+    this.guardarPrestamoInterno({ ...cur, deleted: true, is_active: false, updated_at: new Date().toISOString() }, m);
+    AuditService.log({ mode: m, action: 'eliminar', entity: 'prestamo', entityId: id, summary: `Crédito ${cur.name} eliminado` });
+    return true;
+  },
+
+  // Registra un pago, un cargo o un desembolso. Mueve la cuenta y, si hay intereses, crea el gasto.
+  addPrestamoMovimiento(
+    prestamoId: string,
+    mov: Omit<PrestamoMovimiento, 'id' | 'created_at' | 'updated_at' | 'expense_id'>,
+    mode?: AppMode
+  ): PrestamoMovimiento {
+    const m = mode || this.getAppMode();
+    const p = this.getAllPrestamos(m).find((x) => x.id === prestamoId);
+    if (!p) throw new Error('No se encontró el crédito');
+    const tocaCuenta = mov.tipo !== 'cargo' && !!mov.account_id;
+    if (tocaCuenta) this.assertDayOpen(mov.date, m, 'registrar un pago de crédito');
+    const now = new Date().toISOString();
+    const nuevo: PrestamoMovimiento = {
+      ...mov,
+      id: 'pmov-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      created_at: now,
+      updated_at: now,
+    };
+    if (!tocaCuenta) {
+      delete nuevo.account_id;
+      delete nuevo.monto_cuenta;
+      delete nuevo.interes_cuenta;
+      delete nuevo.interes_usd;
+    }
+    const acc = tocaCuenta ? this.getAccounts(m).find((a) => a.id === mov.account_id) : undefined;
+
+    if (tocaCuenta && (nuevo.monto_cuenta || 0) > 0) {
+      this.updateAccountBalance(nuevo.account_id!, mov.tipo === 'pago' ? -(nuevo.monto_cuenta || 0) : nuevo.monto_cuenta || 0, m);
+    }
+    if (mov.tipo === 'pago' && tocaCuenta && (nuevo.interes_cuenta || 0) > 0) {
+      const exp = this.addExpense(
+        {
+          date: mov.date,
+          type: 'egreso',
+          description: `[INTERESES] ${p.name}${p.acreedor ? ' - ' + p.acreedor : ''}`,
+          amount: nuevo.interes_cuenta || 0,
+          currency: acc?.currency || p.currency,
+          concept: 'INTERESES: ' + p.name,
+          account_id: nuevo.account_id,
+          amount_usd: nuevo.interes_usd || 0,
+        },
+        m
+      );
+      nuevo.expense_id = exp.id;
+    }
+
+    const fresh = this.getAllPrestamos(m).find((x) => x.id === prestamoId) || p;
+    this.guardarPrestamoInterno({ ...fresh, movimientos: [nuevo, ...(fresh.movimientos || [])], updated_at: now }, m);
+    const verbo = mov.tipo === 'pago' ? 'Pago' : mov.tipo === 'cargo' ? 'Cargo' : 'Desembolso';
+    AuditService.log({
+      mode: m,
+      action: 'crear',
+      entity: 'prestamo',
+      entityId: prestamoId,
+      summary: `${verbo} ${p.name}: ${p.currency} ${nuevo.capital}${acc ? ` (cuenta ${acc.name})` : ''}`,
+      data: nuevo,
+    });
+    return nuevo;
+  },
+
+  // Anula un movimiento: devuelve el dinero a la cuenta y quita el gasto de intereses
+  async anularPrestamoMovimiento(prestamoId: string, movId: string, mode?: AppMode): Promise<void> {
+    const m = mode || this.getAppMode();
+    const p = this.getAllPrestamos(m).find((x) => x.id === prestamoId);
+    const mov = p?.movimientos.find((x) => x.id === movId);
+    if (!p || !mov || mov.anulado) return;
+    if (mov.account_id) this.assertDayOpen(mov.date, m, 'anular un pago de crédito');
+    if (mov.account_id && (mov.monto_cuenta || 0) > 0) {
+      this.updateAccountBalance(mov.account_id, mov.tipo === 'pago' ? mov.monto_cuenta || 0 : -(mov.monto_cuenta || 0), m);
+    }
+    if (mov.expense_id) await this.deleteExpense(mov.expense_id, m);
+    const now = new Date().toISOString();
+    const fresh = this.getAllPrestamos(m).find((x) => x.id === prestamoId) || p;
+    this.guardarPrestamoInterno(
+      {
+        ...fresh,
+        movimientos: (fresh.movimientos || []).map((x) => (x.id === movId ? { ...x, anulado: true, updated_at: now } : x)),
+        updated_at: now,
+      },
+      m
+    );
+    AuditService.log({
+      mode: m,
+      action: 'eliminar',
+      entity: 'prestamo',
+      entityId: prestamoId,
+      summary: `Anulado ${mov.tipo} de ${p.name} del ${mov.date}: ${p.currency} ${mov.capital}. Saldo ahora ${saldoPrestamo({ ...fresh, movimientos: fresh.movimientos.map((x) => (x.id === movId ? { ...x, anulado: true } : x)) })}`,
     });
   },
 

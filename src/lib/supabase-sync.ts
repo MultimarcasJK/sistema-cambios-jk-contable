@@ -37,6 +37,7 @@ import {
   DailyClosure,
   DailyReport,
   GastoFijo,
+  Prestamo,
   Debtor,
   DebtPayment,
   Employee,
@@ -1263,6 +1264,32 @@ export const SupabaseSyncService = {
         name: fijo.name,
         data: fijo,
         updated_at: fijo.updated_at || new Date().toISOString(),
+      });
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+  // Préstamos y tarjetas de crédito: el crédito completo (con sus pagos) va en "data" (jsonb)
+  async fetchPrestamos(mode: AppMode): Promise<Prestamo[] | null> {
+    if (!isSupabaseConfigured || !supabase) return null;
+    try {
+      const { data, error } = await selectAllRows(`${mode}_prestamos`, 'data');
+      if (error) return null;
+      return ((data || []) as any[]).map((row) => row.data).filter(Boolean) as Prestamo[];
+    } catch {
+      return null;
+    }
+  },
+
+  async upsertPrestamo(prestamo: Prestamo, mode: AppMode): Promise<boolean> {
+    if (!isSupabaseConfigured || !supabase) return false;
+    try {
+      const { error } = await supabase.from(`${mode}_prestamos`).upsert({
+        id: prestamo.id,
+        name: prestamo.name,
+        data: prestamo,
+        updated_at: prestamo.updated_at || new Date().toISOString(),
       });
       return !error;
     } catch {

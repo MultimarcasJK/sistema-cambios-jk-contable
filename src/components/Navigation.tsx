@@ -16,6 +16,7 @@ import {
   BookOpen,
   Send,
   BarChart3,
+  CreditCard,
 } from 'lucide-react';
 
 import { useAuth } from '@/lib/auth-context';
@@ -35,7 +36,8 @@ export type TabKey =
   | 'debtors'
   | 'ledger'
   | 'remesas'
-  | 'analisis';
+  | 'analisis'
+  | 'prestamos';
 
 interface NavProps {
   activeTab: TabKey;
@@ -54,6 +56,7 @@ export function Navigation({ activeTab, onSelectTab, appMode = 'detal' }: NavPro
     { key: 'mayor' as TabKey, label: 'Ventas', icon: TrendingUp },
     { key: 'remesas' as TabKey, label: 'Remesas', icon: Send },
     { key: 'suppliers' as TabKey, label: 'Proveedores', icon: Truck },
+    { key: 'prestamos' as TabKey, label: 'Préstamos y TDC', icon: CreditCard, adminOnly: true },
     { key: 'transfers' as TabKey, label: 'Cambio Saldos', icon: ArrowLeftRight },
     { key: 'expenses' as TabKey, label: 'Ingresos/Gastos', icon: Receipt },
     { key: 'payroll' as TabKey, label: 'Nómina y Servicios', icon: Briefcase },
