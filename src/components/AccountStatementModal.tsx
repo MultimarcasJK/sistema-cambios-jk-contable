@@ -389,10 +389,10 @@ export function AccountStatementModal({
       }
     });
 
-    // F2. Préstamos y tarjetas: pagos de capital (sale) y desembolsos (entra). Los intereses salen como gasto.
+    // F2. Préstamos y tarjetas: desembolsos (entra) y pagos viejos. Los pagos nuevos ya salen completos como gasto.
     [...StorageService.getPrestamos('detal'), ...StorageService.getPrestamos('mayor')].forEach((pr) => {
       (pr.movimientos || []).forEach((mv) => {
-        if (!mv || mv.anulado || mv.tipo === 'cargo' || mv.account_id !== accId) return;
+        if (!mv || mv.anulado || mv.tipo === 'cargo' || mv.gasto_completo || mv.account_id !== accId) return;
         const amt = mv.monto_cuenta || 0;
         if (amt <= 0) return;
         const entra = mv.tipo === 'desembolso';

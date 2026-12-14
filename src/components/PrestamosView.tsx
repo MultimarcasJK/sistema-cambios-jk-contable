@@ -234,8 +234,8 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
       if (!mov.account_id) return alert(tipo === 'pago' ? 'Elige la cuenta de donde sale el pago.' : 'Elige la cuenta donde entró el dinero.');
       if (!(totalNum > 0)) return alert(tipo === 'pago' ? 'Escribe cuánto pagaste en total.' : 'Escribe cuánto entró a la cuenta.');
       if (tipo === 'pago' && interesNum > totalNum) return alert('Los intereses no pueden ser más que el total pagado.');
-      if (tipo === 'pago' && interesNum > 0 && !USD_LIKE.includes(movCuenta?.currency || '') && !(tasaNum > 0))
-        return alert('Escribe la tasa del día para pasar los intereses a dólares.');
+      if (tipo === 'pago' && !USD_LIKE.includes(movCuenta?.currency || '') && !(tasaNum > 0))
+        return alert('Escribe la tasa del día para pasar el pago a dólares.');
     }
     if (!(capitalCalc > 0) && !(tipo === 'pago' && interesNum > 0))
       return alert(tipo === 'pago' ? `Escribe cuánto bajó la deuda en ${prestamo.currency}.` : `Escribe el monto en ${prestamo.currency}.`);
@@ -251,6 +251,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
           monto_cuenta: tipo === 'pago' ? Number((totalNum - interesNum).toFixed(4)) : tipo === 'desembolso' ? totalNum : undefined,
           interes_cuenta: tipo === 'pago' && interesNum > 0 ? interesNum : undefined,
           interes_usd: tipo === 'pago' && interesNum > 0 ? Number(aUsd(interesNum, movCuenta?.currency).toFixed(2)) : undefined,
+          pago_usd: tipo === 'pago' ? Number(aUsd(totalNum, movCuenta?.currency).toFixed(2)) : undefined,
           cargo_tipo: tipo === 'cargo' ? mov.cargo_tipo : undefined,
           es_cuota: tipo === 'pago' ? mov.es_cuota : undefined,
           notes: mov.notes.trim() || undefined,
@@ -271,7 +272,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
     if (!mv) return;
     const msg =
       mv.tipo === 'pago'
-        ? '¿Anular este pago? El dinero vuelve a la cuenta, la deuda sube otra vez y se borra el gasto de intereses.'
+        ? '¿Anular este pago? El dinero vuelve a la cuenta, la deuda sube otra vez y se borra el gasto.'
         : mv.tipo === 'desembolso'
         ? '¿Anular este desembolso? Se saca el dinero de la cuenta y la deuda baja.'
         : '¿Anular este cargo? La deuda baja.';
@@ -702,10 +703,10 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
                   <div>
                     <label className={label}>De ese total, ¿cuánto son intereses? ({movCuenta?.currency || movPara.prestamo.currency})</label>
                     <input type="text" inputMode="decimal" placeholder="0.00 (déjalo vacío si no sabes)" value={mov.interes} onChange={(e) => setMov({ ...mov, interes: formatInputNumber(e.target.value) })} className={`${input} font-mono`} />
-                    <p className={`text-[10px] mt-1 ${muted}`}>Los intereses no bajan la deuda: se anotan como gasto en Ingresos/Gastos.</p>
+                    <p className={`text-[10px] mt-1 ${muted}`}>Todo el pago se anota como gasto en Ingresos/Gastos. La deuda baja solo con lo que no son intereses.</p>
                   </div>
                 )}
-                {movPara.tipo === 'pago' && interesNum > 0 && movCuenta && !USD_LIKE.includes(movCuenta.currency) && (
+                {movPara.tipo === 'pago' && movCuenta && !USD_LIKE.includes(movCuenta.currency) && (
                   <div>
                     <label className={label}>Tasa del día ({movCuenta.currency === 'EUR' ? 'USD por EUR' : `${movCuenta.currency} por 1 USD`}) *</label>
                     <input type="number" step="any" value={mov.tasa} onChange={(e) => setMov({ ...mov, tasa: e.target.value })} className={`${input} font-mono`} />

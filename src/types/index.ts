@@ -413,7 +413,9 @@ export interface PrestamoMovimiento {
   monto_cuenta?: number; // lo que sale (pago) o entra (desembolso) de la cuenta, en su moneda, sin intereses
   interes_cuenta?: number; // intereses pagados en la moneda de la cuenta (se guardan como gasto)
   interes_usd?: number;
-  expense_id?: string; // gasto de intereses en Ingresos/Gastos
+  expense_id?: string; // gasto en Ingresos/Gastos (todo el pago si gasto_completo; si no, solo intereses)
+  gasto_completo?: boolean; // el pago completo (capital + intereses) quedó como un gasto que mueve la cuenta
+  pago_usd?: number; // equivalente en USD del pago completo
   cargo_tipo?: 'consumo' | 'interes';
   es_cuota?: boolean; // el pago es la cuota del mes (cuenta para "cuota X de N")
   notes?: string;
