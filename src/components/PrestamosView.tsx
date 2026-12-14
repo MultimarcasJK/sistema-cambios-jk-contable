@@ -19,7 +19,8 @@ import {
   EstadoCuota,
 } from '@/lib/prestamos';
 import { SearchableSelect } from '@/components/SearchableSelect';
-import { Landmark, Car, CreditCard, HandCoins, Plus, X, Edit2, Trash2, AlertCircle, CheckCircle2, Clock, History, ArrowDownCircle, ArrowUpCircle } from 'lucide-react';
+import { PrestamoEstadoCuentaModal } from '@/components/PrestamoEstadoCuentaModal';
+import { Landmark, Car, CreditCard, HandCoins, Plus, X, Edit2, Trash2, AlertCircle, CheckCircle2, Clock, History } from 'lucide-react';
 
 interface Props {
   accounts: Account[];
@@ -179,7 +180,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
   const borrar = (p: Prestamo) => {
     if (!confirm(`¿Eliminar el crédito "${p.name}"?`)) return;
     if (!StorageService.deletePrestamo(p.id, appMode)) {
-      alert('Este crédito tiene pagos o desembolsos que movieron cuentas. Anúlalos primero desde "Historial" para que los saldos de las cuentas queden bien.');
+      alert('Este crédito tiene pagos o desembolsos que movieron cuentas. Anúlalos primero desde "Estado de cuenta" para que los saldos de las cuentas queden bien.');
       return;
     }
     recargar();
@@ -521,7 +522,6 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
             const disponible = p.tipo === 'tdc' && p.limite ? p.limite - saldo : null;
             const cta = cuentaDe(p.account_id);
             const pct = p.total_cuotas ? Math.min(100, (pagadas / p.total_cuotas) * 100) : p.tipo === 'tdc' && p.limite ? Math.min(100, (saldo / p.limite) * 100) : null;
-            const abierto = historial === p.id;
             return (
               <div key={p.id} className={`${card} space-y-3`}>
                 <div className="flex items-start justify-between gap-2">
@@ -600,61 +600,13 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
                   )}
                   <button
                     type="button"
-                    onClick={() => setHistorial(abierto ? null : p.id)}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${abierto ? 'bg-indigo-600 text-white' : isDark ? 'text-indigo-300 hover:bg-slate-800' : 'text-indigo-700 hover:bg-indigo-50'}`}
+                    onClick={() => setHistorial(p.id)}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${isDark ? 'text-indigo-300 hover:bg-slate-800' : 'text-indigo-700 hover:bg-indigo-50'}`}
                   >
-                    <History className="w-3.5 h-3.5" /> Historial ({p.movimientos.filter((m) => !m.anulado).length})
+                    <History className="w-3.5 h-3.5" /> Estado de cuenta ({p.movimientos.filter((m) => !m.anulado).length})
                   </button>
                 </div>
 
-                {abierto && (
-                  <div className={`rounded-xl border divide-y text-xs ${isDark ? 'border-slate-700 divide-slate-800' : 'border-slate-200 divide-slate-100'}`}>
-                    <div className="flex items-center justify-between px-3 py-2">
-                      <span className={muted}>{p.fecha_inicio} · Deuda al anotarlo</span>
-                      <span className="font-mono font-bold">
-                        {p.currency} {fmt(p.saldo_inicial)}
-                      </span>
-                    </div>
-                    {[...p.movimientos]
-                      .sort((a, b) => (a.date + a.created_at).localeCompare(b.date + b.created_at))
-                      .map((m) => {
-                        const c = cuentaDe(m.account_id);
-                        const sube = m.tipo !== 'pago';
-                        return (
-                          <div key={m.id} className={`flex items-center gap-2 px-3 py-2 ${m.anulado ? 'opacity-50 line-through' : ''}`}>
-                            {sube ? <ArrowUpCircle className="w-4 h-4 text-rose-500 shrink-0" /> : <ArrowDownCircle className="w-4 h-4 text-emerald-500 shrink-0" />}
-                            <div className="flex-1 min-w-0">
-                              <div className="font-semibold">
-                                {m.tipo === 'pago' ? (m.es_cuota === false ? 'Abono' : 'Pago de cuota') : m.tipo === 'desembolso' ? 'Recibí el dinero' : m.cargo_tipo === 'interes' ? 'Intereses cargados' : 'Compra / cargo'}
-                                {m.anulado ? ' (anulado)' : ''}
-                              </div>
-                              <div className={`text-[11px] ${muted} truncate`}>
-                                {m.date}
-                                {c ? ` · ${c.name}: ${c.currency} ${fmt((m.monto_cuenta || 0) + (m.interes_cuenta || 0))}` : ''}
-                                {m.interes_cuenta ? ` (intereses ${fmt(m.interes_cuenta)})` : ''}
-                                {m.notes ? ` · ${m.notes}` : ''}
-                              </div>
-                            </div>
-                            <span className={`font-mono font-bold whitespace-nowrap ${sube ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                              {sube ? '+' : '−'}
-                              {fmt(m.capital)}
-                            </span>
-                            {!m.anulado && (
-                              <button type="button" onClick={() => anular(p, m.id)} title="Anular" className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer">
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    <div className="flex items-center justify-between px-3 py-2 font-bold">
-                      <span>Debes hoy</span>
-                      <span className="font-mono">
-                        {p.currency} {fmt(saldo)}
-                      </span>
-                    </div>
-                  </div>
-                )}
               </div>
             );
           })}
@@ -665,6 +617,17 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
         <button type="button" onClick={() => setVerSaldados(!verSaldados)} className={`text-xs font-bold underline cursor-pointer ${muted}`}>
           {verSaldados ? 'Ocultar créditos pagados' : `Ver ${saldados} crédito(s) ya pagados`}
         </button>
+      )}
+
+      {/* Estado de cuenta del crédito */}
+      {historial && prestamos.find((x) => x.id === historial) && (
+        <PrestamoEstadoCuentaModal
+          prestamo={prestamos.find((x) => x.id === historial)!}
+          accounts={accounts}
+          isDark={isDark}
+          onClose={() => setHistorial(null)}
+          onAnular={(movId) => anular(prestamos.find((x) => x.id === historial)!, movId)}
+        />
       )}
 
       {/* Ventana de pago / cargo / desembolso */}

@@ -32,7 +32,7 @@ vi.mock('../src/lib/supabase-sync', () => {
 import { StorageService } from '@/lib/storage';
 import { setActor } from '@/lib/actor';
 import { buildLedger, entryIsBalanced } from '@/lib/ledger';
-import { cuotaDelMes, cuotasRestantes, saldoPrestamo, totalesPorMoneda, unirPrestamos } from '@/lib/prestamos';
+import { cuotaDelMes, cuotasRestantes, estadoDeCuentaPrestamo, saldoPrestamo, totalesPorMoneda, unirPrestamos } from '@/lib/prestamos';
 import { Prestamo } from '@/types';
 
 const MODE = 'mayor' as const;
@@ -167,5 +167,26 @@ describe('lógica de cuotas y unión', () => {
     expect(subir).toHaveLength(1);
     // Si el local no trae nada nuevo, no se vuelve a subir
     expect(unirPrestamos([remoto], [remoto]).subir).toHaveLength(0);
+  });
+
+  it('estado de cuenta: deuda corrida y filtro por fechas', () => {
+    const mv = (id: string, date: string, tipo: 'pago' | 'cargo', capital: number, extra: object = {}) =>
+      ({ id, date, tipo, capital, created_at: date + 'T10:00:00Z', updated_at: date + 'T10:00:00Z', ...extra });
+    const p = { ...base, movimientos: [
+      mv('c', '2026-03-10', 'pago', 100, { interes_cuenta: 15 }),
+      mv('a', '2026-01-10', 'pago', 100, { interes_cuenta: 20 }),
+      mv('b', '2026-02-05', 'cargo', 50),
+      mv('x', '2026-02-20', 'pago', 999, { anulado: true }),
+    ] };
+    const todo = estadoDeCuentaPrestamo(p);
+    expect(todo.filas.map((f) => f.saldo)).toEqual([1000, 900, 950, 850]);
+    expect(todo.saldoFinal).toBe(850);
+    const feb = estadoDeCuentaPrestamo(p, '2026-02-01', '2026-03-31');
+    expect(feb.saldoAnterior).toBe(900);
+    expect(feb.filas.map((f) => f.id)).toEqual(['b', 'c']);
+    expect(feb.totalCargos).toBe(50);
+    expect(feb.totalAbonos).toBe(100);
+    expect(feb.totalIntereses).toBe(15);
+    expect(feb.saldoFinal).toBe(850);
   });
 });

@@ -156,3 +156,15 @@ export function exportAccountStatementToExcel(
   XLSX.writeFile(wb, fileName);
 }
 
+
+export function exportPrestamoStatementToExcel(
+  nombre: string,
+  rows: Record<string, string | number>[],
+  resumen: { CONCEPTO: string; DETALLE: string | number }[]
+) {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'ESTADO DE CUENTA');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'RESUMEN');
+  const cleanName = nombre.replace(/[^a-zA-Z0-9_-]/g, '_');
+  XLSX.writeFile(wb, `ESTADO_CUENTA_CREDITO_${cleanName}_${localDateStr()}.xlsx`);
+}
