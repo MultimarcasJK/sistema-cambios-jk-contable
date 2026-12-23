@@ -29,6 +29,9 @@ import {
   CalendarClock,
 } from 'lucide-react';
 import { localDateStr } from '@/lib/dates';
+import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
+import { DatePinToggle } from '@/components/DatePinToggle';
+import { changeMovementDate } from '@/lib/date-shift';
 import { stripManualTag, LostDebtCandidate } from '@/lib/debtor-sync';
 import { knownClientNames, openEditRecord, runEdit } from '@/components/EditRecordModal';
 import { SearchableSelect } from '@/components/SearchableSelect';
@@ -58,6 +61,8 @@ export function DebtorsView({
   onDataChange,
   appMode,
 }: DebtorsProps) {
+  const effectiveMode = appMode || StorageService.getAppMode();
+  const { pinnedDate, pinDate, unpinDate } = usePinnedDate(effectiveMode);
   const [searchTerm, setSearchTerm] = useState('');
   const [showAlDia, setShowAlDia] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
@@ -66,7 +71,7 @@ export function DebtorsView({
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentAmountCurrency, setPaymentAmountCurrency] = useState('');
   const [paymentRate, setPaymentRate] = useState('');
-  const [paymentDate, setPaymentDate] = useState(localDateStr());
+  const [paymentDate, setPaymentDate] = useState(() => getEffectiveDate(effectiveMode));
   const [paymentAccountId, setPaymentAccountId] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [voucherData, setVoucherData] = useState<VoucherData | null>(null);
@@ -214,8 +219,8 @@ export function DebtorsView({
     setPaymentAmount('');
     setPaymentAmountCurrency('');
     setPaymentRate('');
-    setPaymentDate(localDateStr());
-    setPaymentAccountId(getUltimaCuentaAbono(appMode, accounts));
+    setPaymentDate(getEffectiveDate(effectiveMode));
+    setPaymentAccountId(getUltimaCuentaAbono(effectiveMode, accounts));
     setPaymentNotes('');
   };
 
@@ -775,13 +780,19 @@ export function DebtorsView({
                                 title: 'Editar abono',
                                 nameLabel: 'Cliente',
                                 currentName: pay.client_name,
+                                currentDate: pay.date,
                                 nameOptions: knownClientNames(appMode),
                                 accounts: accounts || [],
                                 accountFields: [{ key: 'account_id', label: 'Cuenta donde entró', current: pay.account_id }],
                               });
                               if (!ch) return;
-                              if (runEdit(() => StorageService.editDebtPayment(pay.id, { client_name: ch.name, account_id: ch.account_id }, appMode)))
-                                onDataChange();
+                              const ok = runEdit(() => {
+                                if (ch.date) changeMovementDate('abono', pay.id, ch.date, effectiveMode);
+                                if (ch.name || ch.account_id) {
+                                  StorageService.editDebtPayment(pay.id, { client_name: ch.name, account_id: ch.account_id }, effectiveMode);
+                                }
+                              });
+                              if (ok) onDataChange();
                             }}
                             title="Editar abono (cliente y cuenta)"
                             className="p-1.5 mr-1 text-sky-600 hover:text-white hover:bg-sky-600 rounded-lg transition-all duration-150 shadow-sm border border-sky-200 hover:border-sky-600 inline-flex items-center justify-center cursor-pointer"
@@ -930,12 +941,30 @@ export function DebtorsView({
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha del Abono</label>
+                <div className="flex items-center justify-between mb-1 gap-1.5">
+                  <label className="block text-xs font-semibold text-slate-600">Fecha del Abono</label>
+                  <DatePinToggle
+                    isPinned={pinnedDate === paymentDate}
+                    onToggle={() => {
+                      if (pinnedDate === paymentDate) {
+                        unpinDate();
+                      } else if (paymentDate) {
+                        pinDate(paymentDate);
+                      }
+                    }}
+                  />
+                </div>
                 <input
                   type="date"
                   value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className="w-full text-xs border border-slate-300 rounded-xl px-3 py-2"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPaymentDate(next);
+                    if (pinnedDate && next) pinDate(next);
+                  }}
+                  className={`w-full text-xs border rounded-xl px-3 py-2 ${
+                    pinnedDate === paymentDate ? 'border-amber-400 bg-amber-50/60 font-semibold' : 'border-slate-300'
+                  }`}
                   required
                 />
               </div>

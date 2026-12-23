@@ -28,6 +28,9 @@ import {
   Wallet,
 } from 'lucide-react';
 import { localDateStr, localDateOf } from '@/lib/dates';
+import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
+import { DatePinToggle } from '@/components/DatePinToggle';
+import { parseFormattedNumber } from '@/lib/formatters';
 import { getManualEntries, stripManualTag } from '@/lib/debtor-sync';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { getUltimaCuentaAbono, setUltimaCuentaAbono } from '@/lib/ultima-cuenta-abono';
@@ -68,12 +71,14 @@ export function ClientsView({
     notes: '',
   });
 
+  const effectiveMode = appMode || StorageService.getAppMode();
+  const { pinnedDate, pinDate, unpinDate } = usePinnedDate(effectiveMode);
   const [abonoModalDebtor, setAbonoModalDebtor] = useState<Debtor | null>(null);
   const [paymentCurrency, setPaymentCurrency] = useState<Currency>('USD');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentAmountCurrency, setPaymentAmountCurrency] = useState('');
   const [paymentRate, setPaymentRate] = useState('');
-  const [paymentDate, setPaymentDate] = useState(localDateStr());
+  const [paymentDate, setPaymentDate] = useState(() => getEffectiveDate(effectiveMode));
   const [paymentAccountId, setPaymentAccountId] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
 
@@ -171,18 +176,18 @@ export function ClientsView({
     setPaymentAmount('');
     setPaymentAmountCurrency('');
     setPaymentRate('');
-    setPaymentDate(localDateStr());
-    setPaymentAccountId(getUltimaCuentaAbono(appMode, accounts));
+    setPaymentDate(getEffectiveDate(effectiveMode));
+    setPaymentAccountId(getUltimaCuentaAbono(effectiveMode, accounts));
     setPaymentNotes('');
   };
 
   const handleAmountCurrencyChange = (val: string, rateVal?: string, curr?: Currency) => {
     setPaymentAmountCurrency(val);
     const activeCurr = curr || paymentCurrency;
-    const rate = parseFloat(rateVal !== undefined ? rateVal : paymentRate);
-    const qty = parseFloat(val);
+    const rate = parseFormattedNumber(rateVal !== undefined ? rateVal : paymentRate);
+    const qty = parseFormattedNumber(val);
 
-    if (!isNaN(qty) && !isNaN(rate) && rate > 0) {
+    if (qty > 0 && rate > 0) {
       if (activeCurr === 'EUR') {
         setPaymentAmount((qty * rate).toFixed(2));
       } else {
@@ -193,10 +198,10 @@ export function ClientsView({
 
   const handleRateChange = (rateVal: string) => {
     setPaymentRate(rateVal);
-    const rate = parseFloat(rateVal);
-    const qty = parseFloat(paymentAmountCurrency);
+    const rate = parseFormattedNumber(rateVal);
+    const qty = parseFormattedNumber(paymentAmountCurrency);
 
-    if (!isNaN(qty) && !isNaN(rate) && rate > 0) {
+    if (qty > 0 && rate > 0) {
       if (paymentCurrency === 'EUR') {
         setPaymentAmount((qty * rate).toFixed(2));
       } else {
@@ -208,15 +213,15 @@ export function ClientsView({
   const handleApplyPaymentFromClient = (e: React.FormEvent) => {
     e.preventDefault();
     if (!abonoModalDebtor) return;
-    const amountUsd = parseFloat(paymentAmount);
+    const amountUsd = parseFormattedNumber(paymentAmount);
     if (isNaN(amountUsd) || amountUsd <= 0) {
       alert('Ingrese un monto válido de abono');
       return;
     }
 
     const isForeign = paymentCurrency !== 'USD' && paymentCurrency !== 'USDT';
-    const amountCurr = isForeign ? (parseFloat(paymentAmountCurrency) || amountUsd) : amountUsd;
-    const rate = isForeign ? (parseFloat(paymentRate) || 1) : 1;
+    const amountCurr = isForeign ? (parseFormattedNumber(paymentAmountCurrency) || amountUsd) : amountUsd;
+    const rate = isForeign ? (parseFormattedNumber(paymentRate) || 1) : 1;
 
     StorageService.addDebtPayment({
       debtor_id: abonoModalDebtor.id,
@@ -1189,12 +1194,30 @@ export function ClientsView({
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha del Abono</label>
+                <div className="flex items-center justify-between mb-1 gap-1.5">
+                  <label className="block text-xs font-semibold text-slate-600">Fecha del Abono</label>
+                  <DatePinToggle
+                    isPinned={pinnedDate === paymentDate}
+                    onToggle={() => {
+                      if (pinnedDate === paymentDate) {
+                        unpinDate();
+                      } else if (paymentDate) {
+                        pinDate(paymentDate);
+                      }
+                    }}
+                  />
+                </div>
                 <input
                   type="date"
                   value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className="w-full text-xs border border-slate-300 rounded-xl px-3 py-2"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPaymentDate(next);
+                    if (pinnedDate && next) pinDate(next);
+                  }}
+                  className={`w-full text-xs border rounded-xl px-3 py-2 ${
+                    pinnedDate === paymentDate ? 'border-amber-400 bg-amber-50/60 font-semibold' : 'border-slate-300'
+                  }`}
                   required
                 />
               </div>

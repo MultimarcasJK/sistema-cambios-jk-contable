@@ -9,11 +9,13 @@ import { RatesService } from '@/lib/rates-service';
 import { RateTierSelector } from '@/components/RateTierSelector';
 import { AbonoModal } from '@/components/AbonoModal';
 import { parseFormattedNumber, formatCurrency, formatRateDisplay, formatInputNumber } from '@/lib/formatters';
-import { Coins, Search, CheckCircle, Trash2, Pencil, ArrowDownLeft, Sparkles, RefreshCw } from 'lucide-react';
+import { Coins, Search, CheckCircle, Trash2, Pencil, ArrowDownLeft, Sparkles, RefreshCw, CalendarClock } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { localDateStr } from '@/lib/dates';
 import { usePinnedDate } from '@/lib/pinned-date';
 import { DatePinToggle } from '@/components/DatePinToggle';
+import { changeMovementDate } from '@/lib/date-shift';
+import { BulkDateShiftModal } from '@/components/BulkDateShiftModal';
 import { knownClientNames, openEditRecord, runEdit } from '@/components/EditRecordModal';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { isDarkFor } from '@/lib/theme';
@@ -103,6 +105,7 @@ export function DetalView({
   const [filterRecvAcc, setFilterRecvAcc] = useState('');
   const [filterDate, setFilterDate] = useState('');
   const [isAbonoModalOpen, setIsAbonoModalOpen] = useState(false);
+  const [isBulkDateOpen, setIsBulkDateOpen] = useState(false);
 
   useEffect(() => {
     setFormData((prev) => ({
@@ -328,7 +331,7 @@ export function DetalView({
       if (['LIZANDRO', 'MONICA', 'MARIA CANELONES'].includes(client)) return false;
       return notes.includes('[CRIPTO]') || p.currency === 'USDT';
     });
-  }, [detalTxs, appMode]);
+  }, [detalTxs, accounts, appMode]);
 
   type DetalRowItem =
     | { type: 'tx'; data: TransactionDetal; date: string; timestamp: number }
@@ -863,6 +866,17 @@ export function DetalView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsBulkDateOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 transition cursor-pointer"
+                title="Cambiar fecha de varios abonos o ventas a la vez"
+              >
+                <CalendarClock className="w-3.5 h-3.5 text-amber-600" />
+                <span>Mover fecha en lote</span>
+              </button>
+            )}
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
@@ -1059,6 +1073,7 @@ export function DetalView({
                                   title: 'Editar venta',
                                   nameLabel: 'Cliente',
                                   currentName: tx.client_name,
+                                  currentDate: tx.date,
                                   nameOptions: knownClientNames(appMode),
                                   accounts: accounts,
                                   accountFields: [
@@ -1075,16 +1090,17 @@ export function DetalView({
                                   ],
                                 });
                                 if (!ch) return;
-                                if (
-                                  runEdit(() =>
+                                const ok = runEdit(() => {
+                                  if (ch.date) changeMovementDate('venta_detal', tx.id, ch.date, appMode);
+                                  if (ch.name || ch.paid_account_id || ch.received_account_id) {
                                     StorageService.editTransactionDetal(
                                       tx.id,
                                       { client_name: ch.name, paid_account_id: ch.paid_account_id, received_account_id: ch.received_account_id },
                                       appMode
-                                    )
-                                  )
-                                )
-                                  onDataChange();
+                                    );
+                                  }
+                                });
+                                if (ok) onDataChange();
                               }}
                               title="Editar venta (cliente y cuentas)"
                               className="p-1.5 mr-1 bg-sky-50 hover:bg-sky-100 text-sky-600 hover:text-sky-700 rounded-lg transition cursor-pointer inline-flex items-center justify-center shadow-2xs"
@@ -1153,13 +1169,19 @@ export function DetalView({
                                 title: 'Editar abono',
                                 nameLabel: 'Cliente',
                                 currentName: pay.client_name,
+                                currentDate: pay.date,
                                 nameOptions: knownClientNames(appMode),
                                 accounts: accounts,
                                 accountFields: [{ key: 'account_id', label: 'Cuenta donde entró', current: pay.account_id }],
                               });
                               if (!ch) return;
-                              if (runEdit(() => StorageService.editDebtPayment(pay.id, { client_name: ch.name, account_id: ch.account_id }, appMode)))
-                                onDataChange();
+                              const ok = runEdit(() => {
+                                if (ch.date) changeMovementDate('abono', pay.id, ch.date, appMode);
+                                if (ch.name || ch.account_id) {
+                                  StorageService.editDebtPayment(pay.id, { client_name: ch.name, account_id: ch.account_id }, appMode);
+                                }
+                              });
+                              if (ok) onDataChange();
                             }}
                             title="Editar abono (cliente y cuenta)"
                             className="p-1.5 mr-1 bg-sky-50 hover:bg-sky-100 text-sky-600 hover:text-sky-700 rounded-lg transition cursor-pointer inline-flex items-center justify-center shadow-2xs"
@@ -1217,6 +1239,13 @@ export function DetalView({
         debtors={StorageService.getDebtors(appMode)}
         appMode={appMode}
         sourceModule="cripto"
+      />
+
+      <BulkDateShiftModal
+        isOpen={isBulkDateOpen}
+        onClose={() => setIsBulkDateOpen(false)}
+        appMode={appMode}
+        onSuccess={onDataChange}
       />
     </div>
   );

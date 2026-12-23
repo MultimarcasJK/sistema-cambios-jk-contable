@@ -11,11 +11,13 @@ import { RateTierSelector } from '@/components/RateTierSelector';
 import { AbonoModal } from '@/components/AbonoModal';
 import { ManageCurrenciesModal } from '@/components/ManageCurrenciesModal';
 import { parseFormattedNumber, formatCurrency, formatRegionalAmount, formatRateDisplay, formatInputNumber } from '@/lib/formatters';
-import { TrendingUp, Search, CheckCircle, Trash2, Pencil, ArrowDownLeft, Sparkles, Globe, Coins, RefreshCw } from 'lucide-react';
+import { TrendingUp, Search, CheckCircle, Trash2, Pencil, ArrowDownLeft, Sparkles, Globe, Coins, RefreshCw, CalendarClock } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { localDateStr } from '@/lib/dates';
 import { usePinnedDate } from '@/lib/pinned-date';
 import { DatePinToggle } from '@/components/DatePinToggle';
+import { changeMovementDate } from '@/lib/date-shift';
+import { BulkDateShiftModal } from '@/components/BulkDateShiftModal';
 import { commissionInAccountCurrency, commissionOutOfAccount } from '@/lib/commission';
 import { knownClientNames, openEditRecord, runEdit } from '@/components/EditRecordModal';
 import { SearchableSelect } from '@/components/SearchableSelect';
@@ -113,6 +115,7 @@ export function MayorView({
   const [filterRecvAcc, setFilterRecvAcc] = useState('');
   const [filterDate, setFilterDate] = useState('');
   const [isAbonoModalOpen, setIsAbonoModalOpen] = useState(false);
+  const [isBulkDateOpen, setIsBulkDateOpen] = useState(false);
   const [feeMode, setFeeMode] = useState<'fixed' | 'percent'>('fixed');
   const [feePercent, setFeePercent] = useState<string>('');
   // % al que se compraron los USDT (negativo = en contra). Ajusta la tasa de compra (costo).
@@ -383,7 +386,7 @@ export function MayorView({
       if (notes.includes('[CRIPTO]')) return false;
       return true;
     });
-  }, [mayorTxs, appMode, ratesVersion]);
+  }, [mayorTxs, accounts, appMode, ratesVersion]);
 
   type MayorRowItem =
     | { type: 'tx'; data: TransactionMayor; date: string; timestamp: number }
@@ -1004,6 +1007,17 @@ export function MayorView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsBulkDateOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 transition cursor-pointer"
+                title="Cambiar fecha de varios abonos o ventas a la vez"
+              >
+                <CalendarClock className="w-3.5 h-3.5 text-amber-600" />
+                <span>Mover fecha en lote</span>
+              </button>
+            )}
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
@@ -1215,6 +1229,7 @@ export function MayorView({
                                   title: 'Editar venta',
                                   nameLabel: 'Cliente',
                                   currentName: tx.client_name,
+                                  currentDate: tx.date,
                                   nameOptions: knownClientNames(appMode),
                                   accounts: accounts,
                                   accountFields: [
@@ -1266,6 +1281,10 @@ export function MayorView({
                                     )
                                   );
                                   if (!ok) return;
+                                }
+                                if (ch.date) {
+                                  const okDate = runEdit(() => changeMovementDate('venta_mayor', tx.id, ch.date!, appMode));
+                                  if (!okDate) return;
                                 }
                                 if (ch.name || ch.paid_account_id || ch.received_account_id) {
                                   runEdit(() =>
@@ -1349,13 +1368,19 @@ export function MayorView({
                                 title: 'Editar abono',
                                 nameLabel: 'Cliente',
                                 currentName: pay.client_name,
+                                currentDate: pay.date,
                                 nameOptions: knownClientNames(appMode),
                                 accounts: accounts,
                                 accountFields: [{ key: 'account_id', label: 'Cuenta donde entró', current: pay.account_id }],
                               });
                               if (!ch) return;
-                              if (runEdit(() => StorageService.editDebtPayment(pay.id, { client_name: ch.name, account_id: ch.account_id }, appMode)))
-                                onDataChange();
+                              const ok = runEdit(() => {
+                                if (ch.date) changeMovementDate('abono', pay.id, ch.date, appMode);
+                                if (ch.name || ch.account_id) {
+                                  StorageService.editDebtPayment(pay.id, { client_name: ch.name, account_id: ch.account_id }, appMode);
+                                }
+                              });
+                              if (ok) onDataChange();
                             }}
                             title="Editar abono (cliente y cuenta)"
                             className="p-1.5 mr-1 bg-sky-50 hover:bg-sky-100 text-sky-600 hover:text-sky-700 rounded-lg transition cursor-pointer inline-flex items-center justify-center shadow-2xs"
@@ -1413,6 +1438,13 @@ export function MayorView({
         debtors={StorageService.getDebtors(appMode)}
         appMode={appMode}
         sourceModule="regionales"
+      />
+
+      <BulkDateShiftModal
+        isOpen={isBulkDateOpen}
+        onClose={() => setIsBulkDateOpen(false)}
+        appMode={appMode}
+        onSuccess={onDataChange}
       />
 
       {/* Modal de Gestión de Monedas */}

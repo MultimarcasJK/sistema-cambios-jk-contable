@@ -18,10 +18,12 @@ import {
   Check,
   Settings,
   LogOut,
+  CalendarClock,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { AppMode } from '@/types';
 import { MasterResetModal } from './MasterResetModal';
+import { BulkDateShiftModal } from './BulkDateShiftModal';
 import { InstallAppButton } from './InstallAppButton';
 import { useAuth } from '@/lib/auth-context';
 import { setThemeChoice, useThemeChoice, ThemeChoice } from '@/lib/theme';
@@ -47,6 +49,7 @@ export function Header({
   const themeChoice = useThemeChoice();
   const { user, profile, isAdmin, isOperator, signOut } = useAuth();
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isBulkDateOpen, setIsBulkDateOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isExportSubmenuOpen, setIsExportSubmenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -357,7 +360,23 @@ export function Header({
 
                 {/* 4. Mantenimiento del Sistema (Solo Administrador) */}
                 {isAdmin && (
-                  <div className="pt-2 border-t border-slate-800">
+                  <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        setIsBulkDateOpen(true);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-amber-950/40 hover:bg-amber-900/70 text-amber-300 hover:text-white border border-amber-800/50 flex items-center justify-between transition cursor-pointer group"
+                      title="Pasar abonos, ventas y gastos de una fecha a otra en lote"
+                    >
+                      <div className="flex items-center space-x-2 font-bold">
+                        <CalendarClock className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Mover Fecha en Lote</span>
+                      </div>
+                      <span className="text-[10px] text-amber-400 font-semibold uppercase">Fechas</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -408,6 +427,15 @@ export function Header({
         isOpen={isResetModalOpen}
         onClose={() => setIsResetModalOpen(false)}
         currentMode={appMode}
+        onSuccess={() => {
+          onResetSuccess?.();
+        }}
+      />
+
+      <BulkDateShiftModal
+        isOpen={isBulkDateOpen}
+        onClose={() => setIsBulkDateOpen(false)}
+        appMode={appMode}
         onSuccess={() => {
           onResetSuccess?.();
         }}

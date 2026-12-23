@@ -35,6 +35,8 @@ export interface EditRecordConfig {
   nameOptions: string[];
   accounts: Account[];
   accountFields: AccountField[];
+  // Fecha opcional (AAAA-MM-DD) para permitir corregir la fecha del movimiento
+  currentDate?: string;
   // Campos opcionales para corregir tasas (ej. venta y compra). Vuelven como texto en el resultado.
   rateFields?: RateField[];
 }
@@ -53,6 +55,7 @@ const accName = (a?: Account) => (a ? a.name || a.bank_name : '');
 function EditRecordModal({ cfg, onDone }: { cfg: EditRecordConfig; onDone: (r: EditRecordResult | null) => void }) {
   const currentUpper = cfg.currentName.trim().toUpperCase();
   const [name, setName] = useState(currentUpper);
+  const [date, setDate] = useState(cfg.currentDate || '');
   const [accs, setAccs] = useState<Record<string, string>>(() =>
     Object.fromEntries(cfg.accountFields.map((f) => [f.key, f.current || '']))
   );
@@ -62,12 +65,14 @@ function EditRecordModal({ cfg, onDone }: { cfg: EditRecordConfig; onDone: (r: E
   );
   const rateNum = (key: string) => parseFormattedNumber(rates[key]);
   const ratesOk = rateFields.every((f) => rateNum(f.key) > 0);
+  const dateOk = !cfg.currentDate || /^\d{4}-\d{2}-\d{2}$/.test(date);
   const typed = name.trim().toUpperCase();
   const nameOk = typed === currentUpper || cfg.nameOptions.includes(typed);
 
   const changes = useMemo(() => {
     const r: EditRecordResult = {};
     if (typed && typed !== currentUpper && nameOk) r.name = typed;
+    if (cfg.currentDate && date && date !== cfg.currentDate) r.date = date;
     cfg.accountFields.forEach((f) => {
       if (!f.lockedReason && accs[f.key] && accs[f.key] !== (f.current || '')) r[f.key] = accs[f.key];
     });
@@ -76,8 +81,8 @@ function EditRecordModal({ cfg, onDone }: { cfg: EditRecordConfig; onDone: (r: E
       if (v > 0 && v !== f.current) r[f.key] = String(v);
     });
     return r;
-  }, [typed, currentUpper, nameOk, accs, cfg.accountFields, rateFields, rates]);
-  const canSave = nameOk && ratesOk && Object.keys(changes).length > 0;
+  }, [typed, currentUpper, nameOk, cfg.currentDate, date, accs, cfg.accountFields, rateFields, rates]);
+  const canSave = nameOk && ratesOk && dateOk && Object.keys(changes).length > 0;
 
   const input =
     'w-full text-xs font-bold border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500';
@@ -103,6 +108,19 @@ function EditRecordModal({ cfg, onDone }: { cfg: EditRecordConfig; onDone: (r: E
               : 'Montos, tasas y ganancia no cambian.'}
           </p>
         </div>
+
+        {cfg.currentDate && (
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha</label>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className={input}
+              required
+            />
+          </div>
+        )}
 
         <div>
           <label className="block text-xs font-semibold text-slate-600 mb-1">{cfg.nameLabel}</label>
