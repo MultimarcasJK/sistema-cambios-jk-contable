@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Header } from '@/components/Header';
+import { PinnedDateBanner } from '@/components/PinnedDateBanner';
 import { Navigation, TabKey } from '@/components/Navigation';
 import { DashboardView } from '@/components/DashboardView';
 import { AnalyticsView } from '@/components/AnalyticsView';
@@ -173,7 +174,9 @@ export default function Home() {
         .catch(() => {});
 
       const otherMode = initialMode === 'detal' ? 'mayor' : 'detal';
-      StorageService.syncFromSupabase(otherMode).catch(() => {});
+      StorageService.syncFromSupabase(otherMode)
+        .then(() => refreshData())
+        .catch(() => {});
 
       RatesService.syncRatesFromSheets()
         .then(() => {
@@ -327,6 +330,7 @@ export default function Home() {
         />
 
         <main className="flex-1 p-4 md:p-6 w-full max-w-full overflow-hidden" data-theme={themeAttr}>
+          <PinnedDateBanner appMode={appMode} closuresCount={closures.length} />
           {activeTab === 'dashboard' && (
             <DashboardView
               accounts={accounts}

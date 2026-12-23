@@ -14,6 +14,8 @@ import { parseFormattedNumber, formatCurrency, formatRegionalAmount, formatRateD
 import { TrendingUp, Search, CheckCircle, Trash2, Pencil, ArrowDownLeft, Sparkles, Globe, Coins, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { localDateStr } from '@/lib/dates';
+import { usePinnedDate } from '@/lib/pinned-date';
+import { DatePinToggle } from '@/components/DatePinToggle';
 import { commissionInAccountCurrency, commissionOutOfAccount } from '@/lib/commission';
 import { knownClientNames, openEditRecord, runEdit } from '@/components/EditRecordModal';
 import { SearchableSelect } from '@/components/SearchableSelect';
@@ -46,6 +48,7 @@ export function MayorView({
 }: MayorProps) {
   const { isAdmin } = useAuth();
   const todayStr = localDateStr();
+  const { pinnedDate, pinDate, unpinDate, effectiveDate } = usePinnedDate(appMode);
   const [systemCurrencies, setSystemCurrencies] = useState<CurrencyConfig[]>(
     CurrencyService.getCurrencies()
   );
@@ -89,7 +92,7 @@ export function MayorView({
   };
 
   const [formData, setFormData] = useState({
-    date: todayStr,
+    date: effectiveDate,
     client_name: '',
     client_id: '',
     amount_ves: '',
@@ -122,6 +125,13 @@ export function MayorView({
   const usdtPctValue = currencyUsesUsdtPct(selectedCurrency) ? parseUsdtPct(usdtPct) : 0;
   const baseBuy = parseFormattedNumber(formData.buy_price);
   const realBuy = adjustRateForUsdtPct(baseBuy, usdtPctValue);
+
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      date: pinnedDate || localDateStr(),
+    }));
+  }, [pinnedDate]);
 
   const handleClientSelect = (name: string) => {
     const matched = clients.find((c) => c.name.toUpperCase() === name.toUpperCase());
@@ -601,12 +611,30 @@ export function MayorView({
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div>
-              <label className="flex items-center h-6 text-xs font-semibold text-slate-600 mb-1 whitespace-nowrap">Fecha</label>
+              <div className="flex items-center justify-between h-6 mb-1 gap-1.5">
+                <label className="text-xs font-semibold text-slate-600 whitespace-nowrap">Fecha</label>
+                <DatePinToggle
+                  isPinned={pinnedDate === formData.date}
+                  onToggle={() => {
+                    if (pinnedDate === formData.date) {
+                      unpinDate();
+                    } else if (formData.date) {
+                      pinDate(formData.date);
+                    }
+                  }}
+                />
+              </div>
               <input
                 type="date"
                 value={formData.date}
-                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                className="w-full text-xs border border-slate-300 rounded-xl px-3 py-2"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setFormData({ ...formData, date: next });
+                  if (pinnedDate && next) pinDate(next);
+                }}
+                className={`w-full text-xs border rounded-xl px-3 py-2 ${
+                  pinnedDate === formData.date ? 'border-amber-400 bg-amber-50/60 font-semibold' : 'border-slate-300'
+                }`}
                 required
               />
             </div>

@@ -10,6 +10,8 @@ import { ManageCurrenciesModal } from '@/components/ManageCurrenciesModal';
 import { parseFormattedNumber, formatCurrency, formatRegionalAmount, formatInputNumber } from '@/lib/formatters';
 import { Receipt, CheckCircle, Search, ArrowUpRight, Coins, Trash2, Briefcase } from 'lucide-react';
 import { localDateStr } from '@/lib/dates';
+import { usePinnedDate } from '@/lib/pinned-date';
+import { DatePinToggle } from '@/components/DatePinToggle';
 import { APARTE_CONCEPT, isAparte, aparteBalances } from '@/lib/aparte';
 import { SearchableSelect } from '@/components/SearchableSelect';
 
@@ -20,7 +22,8 @@ interface ExpensesProps {
 }
 
 export function ExpensesView({ accounts, expenses, onDataChange }: ExpensesProps) {
-  const todayStr = localDateStr();
+  const appMode = StorageService.getAppMode();
+  const { pinnedDate, pinDate, unpinDate, effectiveDate } = usePinnedDate(appMode);
 
   const [systemCurrencies, setSystemCurrencies] = useState<CurrencyConfig[]>([]);
   const [isManagingCurrencies, setIsManagingCurrencies] = useState(false);
@@ -30,7 +33,7 @@ export function ExpensesView({ accounts, expenses, onDataChange }: ExpensesProps
   }, []);
 
   const [formData, setFormData] = useState({
-    date: todayStr,
+    date: effectiveDate,
     type: 'egreso' as 'egreso' | 'ingreso',
     description: '',
     amount: '',
@@ -39,6 +42,13 @@ export function ExpensesView({ accounts, expenses, onDataChange }: ExpensesProps
     account_id: '',
     rate_to_usd: '1',
   });
+
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      date: pinnedDate || localDateStr(),
+    }));
+  }, [pinnedDate]);
   // Dinero aparte: solo suma o resta en la cuenta, no cuenta como ganancia ni gasto
   const [aparte, setAparte] = useState(false);
 
@@ -280,12 +290,30 @@ export function ExpensesView({ accounts, expenses, onDataChange }: ExpensesProps
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha</label>
+              <div className="flex items-center justify-between mb-1 gap-1.5">
+                <label className="block text-xs font-semibold text-slate-600">Fecha</label>
+                <DatePinToggle
+                  isPinned={pinnedDate === formData.date}
+                  onToggle={() => {
+                    if (pinnedDate === formData.date) {
+                      unpinDate();
+                    } else if (formData.date) {
+                      pinDate(formData.date);
+                    }
+                  }}
+                />
+              </div>
               <input
                 type="date"
                 value={formData.date}
-                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                className="w-full text-xs border border-slate-300 rounded-xl px-3 py-2"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setFormData({ ...formData, date: next });
+                  if (pinnedDate && next) pinDate(next);
+                }}
+                className={`w-full text-xs border rounded-xl px-3 py-2 ${
+                  pinnedDate === formData.date ? 'border-amber-400 bg-amber-50/60 font-semibold' : 'border-slate-300'
+                }`}
                 required
               />
             </div>
