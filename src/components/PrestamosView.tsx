@@ -7,6 +7,8 @@ import { CurrencyService } from '@/lib/currencies';
 import { RatesService } from '@/lib/rates-service';
 import { formatCurrency, formatInputNumber, parseFormattedNumber } from '@/lib/formatters';
 import { localDateStr } from '@/lib/dates';
+import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
+import { PinnableDateInput } from '@/components/PinnableDateInput';
 import { isDarkFor } from '@/lib/theme';
 import {
   TIPOS_PRESTAMO,
@@ -86,6 +88,11 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
   const [formAbierto, setFormAbierto] = useState(false);
   const [movPara, setMovPara] = useState<{ prestamo: Prestamo; tipo: PrestamoMovTipo } | null>(null);
   const [mov, setMov] = useState(movVacio);
+  const { pinnedDate } = usePinnedDate(appMode);
+  // Si se fija (o se quita) la fecha en cualquier módulo, el movimiento abierto la sigue
+  useEffect(() => {
+    setMov((prev) => ({ ...prev, date: pinnedDate || localDateStr() }));
+  }, [pinnedDate]);
   const [historial, setHistorial] = useState<string | null>(null);
   const [verSaldados, setVerSaldados] = useState(false);
 
@@ -198,7 +205,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
     const cur = cuentaDe(cuenta)?.currency || p.currency;
     setMov({
       ...movVacio,
-      date: hoy,
+      date: getEffectiveDate(appMode),
       account_id: tipo === 'cargo' ? '' : cuenta,
       total: tipo === 'pago' && p.cuota && cur === p.currency ? formatInputNumber(String(p.cuota)) : '',
       tasa: tasaPorDefecto(cur),
@@ -672,10 +679,15 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
               </button>
             </div>
 
-            <div>
-              <label className={label}>Fecha *</label>
-              <input type="date" value={mov.date} onChange={(e) => setMov({ ...mov, date: e.target.value })} className={input} />
-            </div>
+            <PinnableDateInput
+              mode={appMode}
+              value={mov.date}
+              onChange={(date) => setMov({ ...mov, date })}
+              label="Fecha *"
+              labelClassName="block text-xs font-bold"
+              inputClassName="w-full text-xs rounded-xl px-3 py-2 border font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              unpinnedInputClassName={isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}
+            />
 
             {movPara.tipo !== 'cargo' && (
               <>

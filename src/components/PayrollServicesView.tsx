@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Employee,
   PayrollPayment,
@@ -45,6 +45,8 @@ import {
 } from 'lucide-react';
 import { SharePayrollVoucherModal } from './SharePayrollVoucherModal';
 import { localDateStr } from '@/lib/dates';
+import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
+import { PinnableDateInput } from '@/components/PinnableDateInput';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { GastosFijosPanel } from './GastosFijosPanel';
 import { packGastoFijo, unpackGastoFijo } from '@/lib/client-fee';
@@ -69,7 +71,7 @@ export function PayrollServicesView({
   appMode,
 }: PayrollServicesViewProps) {
   const isDark = isDarkFor(appMode);
-  const todayStr = localDateStr();
+  const { pinnedDate } = usePinnedDate(appMode);
 
   // Sub-pestañas internas del módulo
   const [subTab, setSubTab] = useState<'employees' | 'payments' | 'services'>('employees');
@@ -97,7 +99,7 @@ export function PayrollServicesView({
   const [liquidationForm, setLiquidationForm] = useState({
     employee_id: '',
     period: '',
-    date: todayStr,
+    date: getEffectiveDate(appMode),
     base_amount: '',
     bonuses: '',
     deductions: '',
@@ -337,7 +339,7 @@ export function PayrollServicesView({
       setLiquidationForm({
         employee_id: '',
         period: '',
-        date: todayStr,
+        date: getEffectiveDate(appMode),
         base_amount: '',
         bonuses: '',
         deductions: '',
@@ -420,7 +422,7 @@ export function PayrollServicesView({
   ];
 
   const [serviceForm, setServiceForm] = useState({
-    date: todayStr,
+    date: getEffectiveDate(appMode),
     category: 'SERVICIOS_PUBLICOS' as ServiceCategory,
     description: '',
     invoice_number: '',
@@ -430,6 +432,13 @@ export function PayrollServicesView({
     account_id: '',
     notes: '',
   });
+
+  // Si se fija (o se quita) la fecha en cualquier módulo, los formularios la siguen
+  useEffect(() => {
+    const d = pinnedDate || localDateStr();
+    setLiquidationForm((prev) => ({ ...prev, date: d }));
+    setServiceForm((prev) => ({ ...prev, date: d }));
+  }, [pinnedDate]);
 
   const [isSubmittingService, setIsSubmittingService] = useState(false);
   // Gasto fijo que se está pagando con el formulario (el pago queda marcado con [FIJO:id])
@@ -488,7 +497,7 @@ export function PayrollServicesView({
   const cancelarPagoFijo = () => {
     setPagandoFijo(null);
     setServiceForm({
-      date: todayStr,
+      date: getEffectiveDate(appMode),
       category: 'SERVICIOS_PUBLICOS',
       description: '',
       invoice_number: '',
@@ -1374,19 +1383,16 @@ export function PayrollServicesView({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    Fecha de Liquidación / Pago
-                  </label>
-                  <input
-                    type="date"
-                    value={liquidationForm.date}
-                    onChange={(e) => setLiquidationForm({ ...liquidationForm, date: e.target.value })}
-                    className={`w-full text-xs rounded-xl px-3 py-2 border focus:outline-none focus:ring-1 focus:ring-blue-500 font-semibold ${
-                      isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
-                    }`}
-                  />
-                </div>
+                <PinnableDateInput
+                  mode={appMode}
+                  value={liquidationForm.date}
+                  onChange={(date) => setLiquidationForm({ ...liquidationForm, date })}
+                  label="Fecha de Liquidación / Pago"
+                  labelClassName="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                  inputClassName="w-full text-xs rounded-xl px-3 py-2 border font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  unpinnedInputClassName={isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}
+                  required
+                />
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
@@ -2104,20 +2110,16 @@ export function PayrollServicesView({
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {/* Fecha */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    Fecha del Pago *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={serviceForm.date}
-                    onChange={(e) => setServiceForm({ ...serviceForm, date: e.target.value })}
-                    className={`w-full text-xs rounded-xl px-3 py-2 border font-semibold focus:outline-none focus:ring-1 focus:ring-purple-500 ${
-                      isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
-                    }`}
-                  />
-                </div>
+                <PinnableDateInput
+                  mode={appMode}
+                  value={serviceForm.date}
+                  onChange={(date) => setServiceForm({ ...serviceForm, date })}
+                  label="Fecha del Pago *"
+                  labelClassName="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                  inputClassName="w-full text-xs rounded-xl px-3 py-2 border font-semibold focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  unpinnedInputClassName={isDark ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'}
+                  required
+                />
 
                 {/* Categoría */}
                 <div>

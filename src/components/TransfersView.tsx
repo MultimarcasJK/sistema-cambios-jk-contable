@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Account, BalanceTransfer } from '@/types';
 import { newestFirst } from '@/lib/order';
 import { StorageService } from '@/lib/storage';
@@ -8,6 +8,8 @@ import { ArrowLeftRight, CheckCircle, CopyX, Search, Trash2 } from 'lucide-react
 import { useAuth } from '@/lib/auth-context';
 import { parseFormattedNumber, formatCurrency, formatRegionalAmount, formatInputNumber } from '@/lib/formatters';
 import { localDateStr } from '@/lib/dates';
+import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
+import { PinnableDateInput } from '@/components/PinnableDateInput';
 import { SearchableSelect } from '@/components/SearchableSelect';
 
 interface TransfersProps {
@@ -18,11 +20,12 @@ interface TransfersProps {
 
 export function TransfersView({ accounts, transfers, onDataChange }: TransfersProps) {
   const { isAdmin } = useAuth();
-  const todayStr = localDateStr();
+  const appMode = StorageService.getAppMode();
+  const { pinnedDate } = usePinnedDate(appMode);
 
   const [feeMode, setFeeMode] = useState<'percent' | 'fixed'>('percent');
-  const [formData, setFormData] = useState({
-    date: todayStr,
+  const [formData, setFormData] = useState(() => ({
+    date: getEffectiveDate(appMode),
     from_account_id: '',
     to_account_id: '',
     amount_sent: '',
@@ -31,7 +34,12 @@ export function TransfersView({ accounts, transfers, onDataChange }: TransfersPr
     amount_received: '',
     concept: 'CAMBIO DE SALDO',
     reference: '',
-  });
+  }));
+
+  // Si se fija (o se quita) la fecha en cualquier módulo, el formulario la sigue
+  useEffect(() => {
+    setFormData((prev) => ({ ...prev, date: pinnedDate || localDateStr() }));
+  }, [pinnedDate]);
 
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -219,16 +227,13 @@ export function TransfersView({ accounts, transfers, onDataChange }: TransfersPr
           className="space-y-4"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha</label>
-              <input
-                type="date"
-                value={formData.date}
-                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                className="w-full text-sm border border-slate-300 rounded-xl px-3 py-2"
-                required
-              />
-            </div>
+            <PinnableDateInput
+              mode={appMode}
+              value={formData.date}
+              onChange={(date) => setFormData({ ...formData, date })}
+              inputClassName="w-full text-sm border rounded-xl px-3 py-2"
+              required
+            />
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">

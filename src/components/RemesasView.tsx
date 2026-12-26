@@ -24,6 +24,8 @@ import { COUNTRIES_LIST } from '@/lib/countries';
 import { useAuth } from '@/lib/auth-context';
 import { formatRegionalAmount, parseFormattedNumber } from '@/lib/formatters';
 import { localDateStr } from '@/lib/dates';
+import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
+import { PinnableDateInput } from '@/components/PinnableDateInput';
 import { SearchableSelect } from '@/components/SearchableSelect';
 
 interface RemesasProps {
@@ -92,6 +94,12 @@ const emptyForm = {
 export function RemesasView({ appMode, accounts, suppliers, clients, dataVersion, onDataChange }: RemesasProps) {
   const { isAdmin } = useAuth();
   const [form, setForm] = useState(emptyForm);
+  const [fecha, setFecha] = useState(() => getEffectiveDate(appMode));
+  const { pinnedDate } = usePinnedDate(appMode);
+  // Si se fija (o se quita) la fecha en cualquier módulo, el formulario la sigue
+  useEffect(() => {
+    setFecha(pinnedDate || localDateStr());
+  }, [pinnedDate]);
   const [filtro, setFiltro] = useState<'pendientes' | 'pagadas' | 'anuladas' | 'todas'>('pendientes');
   const [filtroPais, setFiltroPais] = useState('');
   const [busqueda, setBusqueda] = useState('');
@@ -380,6 +388,7 @@ export function RemesasView({ appMode, accounts, suppliers, clients, dataVersion
           notes: form.notes.trim(),
         },
         appMode,
+        fecha,
       );
       setForm((f) => ({
         ...emptyForm,
@@ -610,6 +619,16 @@ export function RemesasView({ appMode, accounts, suppliers, clients, dataVersion
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          <div className="w-full sm:w-56">
+            <PinnableDateInput
+              mode={appMode}
+              value={fecha}
+              onChange={setFecha}
+              inputClassName="w-full text-sm border rounded-xl px-3 py-2"
+              required
+            />
+          </div>
+
           <div>
             <div className="text-xs font-bold text-slate-700 mb-2">1. Quién envía</div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
