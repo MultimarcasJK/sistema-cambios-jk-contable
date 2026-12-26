@@ -29,7 +29,7 @@ export function PinnedDateBanner({ appMode, closuresCount }: PinnedDateBannerPro
             {formatPinnedDateLabel(pinnedDate)}
           </strong>{' '}
           <span className="font-normal text-amber-800">
-            (se mantendrá en Ventas y Gastos hasta que la quites o se cierre el día)
+            (se usa en todos los formularios con candado hasta que la quites, se cierre ese día o pase la medianoche)
           </span>
         </span>
       </div>

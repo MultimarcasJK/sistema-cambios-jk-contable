@@ -1914,10 +1914,12 @@ export const StorageService = {
   // Registrar una remesa: el dinero del remitente entra a la cuenta de cobro
   createRemesa(
     input: Omit<Remesa, 'id' | 'numero' | 'created_at' | 'estado' | 'historial' | 'date'>,
-    mode?: AppMode
+    mode?: AppMode,
+    fecha?: string
   ): Remesa {
     const m = mode || this.getAppMode();
-    const today = localDateStr();
+    // Fecha de la remesa: la que se eligió en el formulario (p. ej. una fecha fija anterior) o la de hoy
+    const today = fecha && /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : localDateStr();
     this.assertDayOpen(today, m, 'registrar una remesa');
     if (!input.cuenta_cobro_id) throw new Error('Falta la cuenta donde se cobró.');
     if (!(input.total_cobrado > 0) || !(input.monto_pago > 0)) throw new Error('Los montos deben ser mayores que cero.');

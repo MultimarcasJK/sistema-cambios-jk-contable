@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Account, Supplier, SupplierPurchase, SupplierPayment, CurrencyConfig } from '@/types';
 import { newestFirst } from '@/lib/order';
 import { StorageService, DeletedSupplierInfo } from '@/lib/storage';
@@ -35,6 +35,8 @@ import {
   X,
 } from 'lucide-react';
 import { localDateStr } from '@/lib/dates';
+import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
+import { PinnableDateInput } from '@/components/PinnableDateInput';
 import { SearchableSelect } from '@/components/SearchableSelect';
 
 interface SuppliersProps {
@@ -45,7 +47,8 @@ interface SuppliersProps {
 
 export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersProps) {
   const { isAdmin } = useAuth();
-  const todayStr = localDateStr();
+  const appMode = StorageService.getAppMode();
+  const { pinnedDate } = usePinnedDate(appMode);
   const [systemCurrencies, setSystemCurrencies] = useState<CurrencyConfig[]>(
     CurrencyService.getCurrencies()
   );
@@ -71,6 +74,12 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
   const [paymentAccountId, setPaymentAccountId] = useState('');
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentCommission, setPaymentCommission] = useState('');
+  const [paymentDate, setPaymentDate] = useState(() => getEffectiveDate(appMode));
+
+  // Cada vez que se abre el pago, arranca con la fecha fija (o la de hoy)
+  useEffect(() => {
+    if (paymentModalSupplier) setPaymentDate(getEffectiveDate(appMode));
+  }, [paymentModalSupplier]);
 
   // Helper para abrir comprobante gráfico del proveedor
   const handleOpenSupplierVoucher = (sup: Supplier) => {
@@ -108,15 +117,22 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
   };
 
   // Formulario Unificado de Compra Multimoneda
-  const [purchaseForm, setPurchaseForm] = useState({
-    date: todayStr,
+  const [purchaseForm, setPurchaseForm] = useState(() => ({
+    date: getEffectiveDate(appMode),
     supplier_id: '',
     quantity: '',
     buy_price: '1.004', // Tasa de compra
     account_id: '', // Cuenta donde entra el dinero comprado
     credited_amount: '0', // Abono de inmediato al proveedor
     notes: '',
-  });
+  }));
+
+  // Si se fija (o se quita) la fecha en cualquier módulo, los formularios la siguen
+  useEffect(() => {
+    const d = pinnedDate || localDateStr();
+    setPurchaseForm((prev) => ({ ...prev, date: d }));
+    setPaymentDate(d);
+  }, [pinnedDate]);
 
   const refreshCurrencies = () => {
     setSystemCurrencies(CurrencyService.getCurrencies());
@@ -238,7 +254,7 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
     }
 
     StorageService.addSupplierPayment({
-      date: todayStr,
+      date: paymentDate,
       supplier_id: paymentModalSupplier.id,
       supplier_name: paymentModalSupplier.name,
       amount_usd: amount,
@@ -304,7 +320,6 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
   const [restoreTick, setRestoreTick] = useState(0);
   const deletedSuppliers = useMemo(
     () => StorageService.getDeletedSuppliers(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [suppliers, restoreTick, isRestoreOpen]
   );
   const handleRestoreSupplier = (d: DeletedSupplierInfo) => {
@@ -512,16 +527,13 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
           className="space-y-4"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha</label>
-              <input
-                type="date"
-                value={purchaseForm.date}
-                onChange={(e) => setPurchaseForm({ ...purchaseForm, date: e.target.value })}
-                className="w-full text-sm border border-slate-300 rounded-xl px-3 py-2"
-                required
-              />
-            </div>
+            <PinnableDateInput
+              mode={appMode}
+              value={purchaseForm.date}
+              onChange={(date) => setPurchaseForm({ ...purchaseForm, date })}
+              inputClassName="w-full text-sm border rounded-xl px-3 py-2"
+              required
+            />
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Proveedor *</label>
@@ -1074,6 +1086,14 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
               }}
               className="space-y-3.5"
             >
+              <PinnableDateInput
+                mode={appMode}
+                value={paymentDate}
+                onChange={setPaymentDate}
+                inputClassName="w-full text-sm border rounded-xl px-3 py-2"
+                required
+              />
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Monto a Pagar (USD) *
