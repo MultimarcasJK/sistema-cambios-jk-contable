@@ -33,6 +33,7 @@ import { localDateStr } from '@/lib/dates';
 import { gananciaRemesasEl } from '@/lib/remesa-profit';
 import { StorageService } from '@/lib/storage';
 import { estadoCuotas } from '@/lib/prestamos';
+import { ControlDiarioPanel } from './ControlDiarioPanel';
 
 interface DashboardProps {
   accounts: Account[];
@@ -301,6 +302,14 @@ export function DashboardView({
           </div>
         </div>
       </div>
+
+      {/* Semáforo y Alcancía Diaria (Solo Admin, consolida Detal + Mayor) */}
+      {isAdmin && (
+        <ControlDiarioPanel
+          dataVersion={{ todayMetrics, accounts, suppliers }}
+          onNavigate={onNavigate}
+        />
+      )}
 
       {/* Disponibilidad Multimoneda Dinámica: Saldos en todas las monedas del catálogo */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-2.5">

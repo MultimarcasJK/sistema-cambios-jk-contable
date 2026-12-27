@@ -36,6 +36,7 @@ import { localDateStr, localTimeOf } from '@/lib/dates';
 import { gananciaRemesasEl, remesasPagadasEl } from '@/lib/remesa-profit';
 import { DailyReportModal } from './DailyReportModal';
 import { SearchableSelect } from './SearchableSelect';
+import { ControlDiarioPanel } from './ControlDiarioPanel';
 import { isDarkFor } from '@/lib/theme';
 
 interface ClosuresProps {
@@ -608,6 +609,9 @@ export function ClosuresView({
               </div>
             </div>
           </div>
+
+          {/* Semáforo y Alcancía del día seleccionado */}
+          <ControlDiarioPanel date={selectedDate} dataVersion={daySummary} />
 
           {/* Historial de Cierres Registrados */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
