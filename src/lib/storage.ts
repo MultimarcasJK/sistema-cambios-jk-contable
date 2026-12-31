@@ -1,3 +1,4 @@
+import { VIA_MAYOR, isViaMayor, isLinkedViaMayor, mayorTxIdFor, purchaseIdFor, detalTxIdFromMayorTx, usdFromAmount } from './via-mayor';
 import {
   Account,
   TransactionDetal,
@@ -2611,13 +2612,17 @@ export const StorageService = {
     return getFromStorage<SupplierPurchase[]>(this.getSupplierPurchasesKey(m), []);
   },
 
-  addSupplierPurchase(purchase: Omit<SupplierPurchase, 'id' | 'created_at'>, mode?: AppMode): SupplierPurchase {
+  addSupplierPurchase(
+    purchase: Omit<SupplierPurchase, 'id' | 'created_at'>,
+    mode?: AppMode,
+    opts?: { id?: string }
+  ): SupplierPurchase {
     const m = mode || this.getAppMode();
     this.assertDayOpen(purchase.date, m, 'registrar una compra a proveedor');
     const all = this.getSupplierPurchases(m);
     const newPurchase: SupplierPurchase = {
       ...purchase,
-      id: 'pur-' + Date.now(),
+      id: opts?.id || 'pur-' + Date.now(),
       created_at: new Date().toISOString(),
     };
     unmarkDeleted(newPurchase.id);
@@ -2740,10 +2745,15 @@ export const StorageService = {
     }
   },
 
-  async deleteSupplierPurchase(id: string, mode?: AppMode): Promise<void> {
+  async deleteSupplierPurchase(id: string, mode?: AppMode, opts?: { fromLinkedSale?: boolean }): Promise<void> {
     const m = mode || this.getAppMode();
     const all = this.getSupplierPurchases(m);
     const purchase = all.find((p) => p.id === id);
+    if (purchase && id.startsWith('pur-vm-') && !opts?.fromLinkedSale) {
+      throw new Error(
+        'Esta deuda viene de una venta de Detal que salió por el Mayor. Para quitarla, anula esa venta en Ventas.'
+      );
+    }
     if (purchase) {
       this.assertDayOpen(purchase.date, m, 'anular una compra a proveedor');
       AuditService.log({
@@ -2877,20 +2887,24 @@ export const StorageService = {
     return getFromStorage<TransactionMayor[]>(this.getTransactionsMayorKey(m), []);
   },
 
-  addTransactionMayor(tx: Omit<TransactionMayor, 'id' | 'created_at'>, mode?: AppMode): TransactionMayor {
+  addTransactionMayor(
+    tx: Omit<TransactionMayor, 'id' | 'created_at'>,
+    mode?: AppMode,
+    opts?: { id?: string }
+  ): TransactionMayor {
     const m = mode || this.getAppMode();
     this.assertDayOpen(tx.date, m, 'registrar una venta');
     const all = this.getTransactionsMayor(m);
     const newTx: TransactionMayor = {
       ...tx,
-      id: 'mayor-' + Date.now(),
+      id: opts?.id || 'mayor-' + Date.now(),
       created_at: new Date().toISOString(),
     };
     unmarkDeleted(newTx.id);
     all.unshift(newTx);
     saveToStorage(this.getTransactionsMayorKey(m), all);
 
-    if (newTx.paid_account_id && newTx.amount_ves > 0) {
+    if (newTx.paid_account_id && !isViaMayor(newTx.paid_account_id) && newTx.amount_ves > 0) {
       const accounts = this.getAccounts(m);
       const paidAcc = accounts.find((a) => a.id === newTx.paid_account_id);
       const totalOut = newTx.amount_ves + commissionOutOfAccount(newTx, paidAcc?.currency);
@@ -2918,10 +2932,109 @@ export const StorageService = {
     return newTx;
   },
 
-  async deleteTransactionMayor(id: string, mode?: AppMode): Promise<void> {
+  // Venta de Detal cuya transferencia sale de una cuenta del Mayor (ver lib/via-mayor.ts).
+  // Anota tres cosas enlazadas: la venta en Detal (sin cuenta de salida), la deuda con el proveedor
+  // que representa al Mayor y una venta por cobrar en el Mayor al cliente que representa a Detal.
+  addVentaViaMayor(input: {
+    detalTx: Omit<TransactionMayor, 'id' | 'created_at' | 'paid_account_id' | 'commission_account'>;
+    supplierId: string;
+    mayorClientName: string;
+    mayorAccountId: string;
+    costUsd: number;
+    mayorBuyPrice?: number;
+  }): TransactionMayor {
+    const { detalTx, supplierId, mayorAccountId } = input;
+    const costUsd = Number((Number(input.costUsd) || 0).toFixed(2));
+    const mayorClient = (input.mayorClientName || '').trim().toUpperCase();
+    const supplier = this.getSuppliers('detal').find((s) => s && s.id === supplierId);
+    if (!supplier) throw new Error('Elige el proveedor de Detal que representa al Mayor.');
+    if (!mayorClient) throw new Error('Elige el cliente del Mayor que representa a Detal.');
+    const mayorAcc = this.getAccounts('mayor').find((a) => a.id === mayorAccountId);
+    if (!mayorAcc) throw new Error('No se encontró la cuenta del Mayor de donde sale el dinero.');
+    if (!(costUsd > 0)) throw new Error('Falta la tasa de compra (lo que cobra el Mayor) para calcular la deuda.');
+    this.assertDayOpen(detalTx.date, 'detal', 'registrar una venta');
+    this.assertDayOpen(detalTx.date, 'mayor', 'registrar la venta enlazada en el Mayor');
+
+    const id = 'mayor-' + Date.now();
+    const currency = detalTx.currency || 'VES';
+    const saved = this.addTransactionMayor({ ...detalTx, paid_account_id: VIA_MAYOR }, 'detal', { id });
+    try {
+      this.addSupplierPurchase(
+        {
+          date: detalTx.date,
+          supplier_id: supplier.id,
+          supplier_name: supplier.name,
+          currency: currency as SupplierPurchase['currency'],
+          quantity: detalTx.amount_ves,
+          buy_price: detalTx.buy_price,
+          cost_usd: costUsd,
+          credited_amount: 0,
+          notes: `Venta de Detal a ${detalTx.client_name}: sale por el Mayor (${mayorAcc.name || mayorAcc.bank_name})`,
+        },
+        'detal',
+        { id: purchaseIdFor(id) }
+      );
+
+      if (!this.getClients('mayor').some((c) => c && (c.name || '').trim().toUpperCase() === mayorClient)) {
+        this.addClient({ name: mayorClient }, 'mayor');
+      }
+      const mayorBuy = Number(input.mayorBuyPrice) || 0;
+      const mayorCost = mayorBuy > 0 ? usdFromAmount(currency, detalTx.amount_ves, mayorBuy) : costUsd;
+      this.addTransactionMayor(
+        {
+          date: detalTx.date,
+          client_name: mayorClient,
+          currency,
+          amount_ves: detalTx.amount_ves,
+          buy_price: mayorBuy > 0 ? mayorBuy : detalTx.buy_price,
+          sell_price: detalTx.buy_price,
+          total_to_pay: costUsd,
+          received_account_id: 'POR_COBRAR',
+          amount_received: 0,
+          payment_status: 'PENDIENTE',
+          paid_account_id: mayorAccountId,
+          commission: 0,
+          profit_usd: Number((costUsd - mayorCost).toFixed(4)),
+          reference: detalTx.reference,
+          notes: `Venta de Detal a ${detalTx.client_name}: sale por el Mayor`,
+        },
+        'mayor',
+        { id: mayorTxIdFor(id) }
+      );
+    } catch (err) {
+      // Si algo falla a mitad, se deshace lo anotado para no dejar un lado sin el otro
+      this.deleteTransactionMayor(id, 'detal').catch(() => {});
+      throw err;
+    }
+    return saved;
+  },
+
+  async deleteTransactionMayor(id: string, mode?: AppMode, opts?: { fromLinkedSale?: boolean }): Promise<void> {
     const m = mode || this.getAppMode();
     const all = this.getTransactionsMayor(m);
     const tx = all.find((t) => t.id === id);
+    // Venta enlazada Detal ↔ Mayor: se anulan juntas (la de Detal, su deuda con el proveedor y la del Mayor)
+    if (tx && !opts?.fromLinkedSale) {
+      const detalId = m === 'mayor' ? detalTxIdFromMayorTx(id) : null;
+      if (m === 'detal' && isViaMayor(tx.paid_account_id)) {
+        const mayorTx = this.getTransactionsMayor('mayor').find((t) => t.id === mayorTxIdFor(id));
+        this.assertDayOpen(tx.date, 'detal', 'anular una venta');
+        if (mayorTx) this.assertDayOpen(mayorTx.date, 'mayor', 'anular la venta enlazada en el Mayor');
+        await this.deleteTransactionMayor(id, 'detal', { fromLinkedSale: true });
+        if (this.getSupplierPurchases('detal').some((p) => p.id === purchaseIdFor(id))) {
+          await this.deleteSupplierPurchase(purchaseIdFor(id), 'detal', { fromLinkedSale: true });
+        }
+        if (mayorTx) await this.deleteTransactionMayor(mayorTx.id, 'mayor', { fromLinkedSale: true });
+        return;
+      }
+      if (detalId) {
+        const detalTx = this.getTransactionsMayor('detal').find((t) => t.id === detalId);
+        if (detalTx) {
+          await this.deleteTransactionMayor(detalId, 'detal');
+          return;
+        }
+      }
+    }
     if (tx) {
       this.assertDayOpen(tx.date, m, 'anular una venta');
       AuditService.log({
@@ -2940,7 +3053,7 @@ export const StorageService = {
       if (unpaid > 0) {
         this.increaseClientDebt(tx.client_name, -unpaid, m);
       }
-      if (tx.paid_account_id && tx.amount_ves > 0) {
+      if (tx.paid_account_id && !isViaMayor(tx.paid_account_id) && tx.amount_ves > 0) {
         const accounts = this.getAccounts(m);
         const paidAcc = accounts.find((a) => a.id === tx.paid_account_id);
         const totalOut = tx.amount_ves + commissionOutOfAccount(tx, paidAcc?.currency);
@@ -3089,6 +3202,9 @@ export const StorageService = {
     if (recvChanged && (!tx.received_account_id || tx.received_account_id === 'POR_COBRAR')) {
       throw new Error('Esta venta está Por Cobrar: registra un abono en vez de cambiar la cuenta.');
     }
+    if (paidChanged && isLinkedViaMayor(tx)) {
+      throw new Error('Esta venta salió por el Mayor: para cambiar la cuenta de salida, anúlala y regístrala de nuevo.');
+    }
     // En un día cerrado solo un ADMIN con motivo puede cambiar las cuentas
     if ((paidChanged || recvChanged) && !(motivo && isActorAdmin())) {
       this.assertDayOpen(tx.date, m, 'cambiar la cuenta de una venta');
@@ -3142,6 +3258,9 @@ export const StorageService = {
     const m = mode || this.getAppMode();
     if (!isActorAdmin()) throw new Error('Solo un ADMIN puede cambiar las tasas de una venta.');
     const tx = this.getTransactionsMayor(m).find((t) => t.id === id);
+    if (tx && isLinkedViaMayor(tx)) {
+      throw new Error('Esta venta salió por el Mayor y está enlazada con la otra unidad: para cambiar las tasas, anúlala y regístrala de nuevo.');
+    }
     if (!tx) return null;
     const newSell = rates.sell_price !== undefined ? rates.sell_price : tx.sell_price;
     const newBuy = rates.buy_price !== undefined ? rates.buy_price : tx.buy_price;

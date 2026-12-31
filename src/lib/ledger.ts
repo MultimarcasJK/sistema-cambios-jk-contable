@@ -216,7 +216,8 @@ export function buildLedger(src: LedgerSources): Ledger {
 
   // Cuenta operativa → key + moneda (si fue borrada, se crea una cuenta "eliminada")
   const real = (accountId?: string): { key: string; moneda: string } | null => {
-    if (!accountId || accountId === 'POR_COBRAR') return null;
+    // VIA_MAYOR: la venta salió por el Mayor; ninguna cuenta propia de esta unidad pierde dinero
+    if (!accountId || accountId === 'POR_COBRAR' || accountId === 'VIA_MAYOR') return null;
     const acc = accById.get(accountId);
     const key = accountKey(accountId);
     if (!acc) {

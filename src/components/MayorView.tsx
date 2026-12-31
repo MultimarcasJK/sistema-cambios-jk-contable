@@ -22,6 +22,7 @@ import { commissionInAccountCurrency, commissionOutOfAccount } from '@/lib/commi
 import { knownClientNames, openEditRecord, runEdit } from '@/components/EditRecordModal';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { isDarkFor } from '@/lib/theme';
+import { VIA_MAYOR, isViaMayor, isLinkedViaMayor, detalTxIdFromMayorTx, loadViaMayorPrefs, saveViaMayorPrefs } from '@/lib/via-mayor';
 import { adjustRateForUsdtPct, parseUsdtPct, currencyUsesUsdtPct, usdtPctNote, loadSavedUsdtPct, saveUsdtPct } from '@/lib/usdt-premium';
 
 
@@ -129,6 +130,46 @@ export function MayorView({
   const baseBuy = parseFormattedNumber(formData.buy_price);
   const realBuy = adjustRateForUsdtPct(baseBuy, usdtPctValue);
 
+  // "Sale por el Mayor" (solo en Detal): la transferencia sale de una cuenta del Mayor
+  const VIA_PREFIX = VIA_MAYOR + ':';
+  const viaMayorAccId =
+    appMode === 'detal' && formData.paid_account_id.startsWith(VIA_PREFIX)
+      ? formData.paid_account_id.slice(VIA_PREFIX.length)
+      : '';
+  const mayorAccounts = useMemo(
+    () => (appMode === 'detal' ? StorageService.getAccounts('mayor').filter((a) => a && a.is_active !== false) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [appMode, accounts]
+  );
+  const detalSuppliers = useMemo(
+    () => (appMode === 'detal' ? StorageService.getSuppliers('detal').filter(Boolean) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [appMode, accounts, viaMayorAccId]
+  );
+  const mayorClients = useMemo(
+    () => (appMode === 'detal' ? StorageService.getClients('mayor').filter(Boolean) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [appMode, accounts, viaMayorAccId]
+  );
+  const [viaSupplierId, setViaSupplierId] = useState('');
+  const [viaMayorClient, setViaMayorClient] = useState('');
+  useEffect(() => {
+    if (!viaMayorAccId) return;
+    const prefs = loadViaMayorPrefs();
+    if (!viaSupplierId) {
+      const sup =
+        detalSuppliers.find((s) => s.id === prefs.supplier_id) ||
+        detalSuppliers.find((s) => (s.name || '').toUpperCase().includes('MAYOR'));
+      if (sup) setViaSupplierId(sup.id);
+    }
+    if (!viaMayorClient) {
+      const cli =
+        mayorClients.find((c) => (c.name || '').toUpperCase() === (prefs.mayor_client || '').toUpperCase()) ||
+        mayorClients.find((c) => /BOL[IÍ]VARES\s+NUEVO/i.test(c.name || ''));
+      if (cli) setViaMayorClient(cli.name);
+    }
+  }, [viaMayorAccId, detalSuppliers, mayorClients, viaSupplierId, viaMayorClient]);
+
   useEffect(() => {
     setFormData((prev) => ({
       ...prev,
@@ -165,7 +206,7 @@ export function MayorView({
     const sell = parseFormattedNumber(formData.sell_price);
 
     if (ves <= 0 || sell <= 0) {
-      return { totalToPay: 0, effectiveFee: 0, clientFee: 0, profitUsd: 0, commissionAccount: 0, paidAccount: undefined };
+      return { totalToPay: 0, effectiveFee: 0, clientFee: 0, profitUsd: 0, commissionAccount: 0, paidAccount: undefined, costUsd: 0 };
     }
 
     let totalToPay = 0;
@@ -224,6 +265,7 @@ export function MayorView({
       profitUsd: Math.abs(profitUsd) > 0 ? profitUsd : 0,
       commissionAccount,
       paidAccount,
+      costUsd: Number(costUsd.toFixed(2)),
     };
   }, [formData.amount_ves, formData.buy_price, formData.sell_price, formData.commission, formData.client_fee, formData.paid_account_id, accounts, feeMode, feePercent, selectedCurrency, realBuy]);
 
@@ -280,8 +322,17 @@ export function MayorView({
   };
 
   const handleDeleteTx = async (id: string) => {
-    if (confirm('¿Deseas eliminar esta transacción de venta? Si generó deuda o movió saldos, se revertirá automáticamente.')) {
-      await StorageService.deleteTransactionMayor(id, appMode);
+    const tx = mayorTxs.find((t) => t.id === id);
+    const linked = !!tx && isLinkedViaMayor(tx);
+    const msg = linked
+      ? '¿Deseas eliminar esta venta? Salió por el Mayor, así que también se anulan la venta de Detal, su deuda con el proveedor y la venta por cobrar en el Mayor.'
+      : '¿Deseas eliminar esta transacción de venta? Si generó deuda o movió saldos, se revertirá automáticamente.';
+    if (confirm(msg)) {
+      try {
+        await StorageService.deleteTransactionMayor(id, appMode);
+      } catch (err) {
+        if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
+      }
       onDataChange();
     }
   };
@@ -335,7 +386,7 @@ export function MayorView({
       }, appMode);
     }
 
-    StorageService.addTransactionMayor({
+    const txData = {
       date: formData.date,
       client_name: formData.client_name.trim().toUpperCase(),
       client_id: formData.client_id || undefined,
@@ -356,7 +407,36 @@ export function MayorView({
       profit_usd: calculations.profitUsd,
       reference: formData.reference,
       notes: [formData.notes, pctNote].filter((n) => n && n.trim()).join(' · '),
-    }, appMode);
+    };
+
+    if (viaMayorAccId) {
+      if (!(buy > 0)) {
+        alert('Para que salga por el Mayor hace falta la Tasa de Compra: es lo que te cobra el Mayor.');
+        return;
+      }
+      if (!viaSupplierId || !viaMayorClient.trim()) {
+        alert('Elige el proveedor de Detal (el Mayor) y el cliente del Mayor (Detal).');
+        return;
+      }
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { paid_account_id: _p, commission_account: _c, ...detalTx } = txData;
+      try {
+        StorageService.addVentaViaMayor({
+          detalTx,
+          supplierId: viaSupplierId,
+          mayorClientName: viaMayorClient,
+          mayorAccountId: viaMayorAccId,
+          costUsd: calculations.costUsd,
+          mayorBuyPrice: RatesService.getRateInfo(selectedCurrency, 'mayor').costRate,
+        });
+        saveViaMayorPrefs({ supplier_id: viaSupplierId, mayor_client: viaMayorClient });
+      } catch (err) {
+        if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
+        return;
+      }
+    } else {
+      StorageService.addTransactionMayor(txData, appMode);
+    }
 
     setFormData((prev) => ({
       date: prev.date,
@@ -754,7 +834,56 @@ export function MayorView({
                       ))}
                   </optgroup>
                 )}
+                {mayorAccounts.length > 0 && (
+                  <optgroup label="Sale por el Mayor (cuentas del Mayor)">
+                    {[...mayorAccounts]
+                      .sort((a, b) => Number(b.currency === selectedCurrency) - Number(a.currency === selectedCurrency))
+                      .map((acc) => (
+                        <option key={'vm-' + acc.id} value={VIA_PREFIX + acc.id}>
+                          {acc.currency === selectedCurrency ? '★ ' : ''}MAYOR · {acc.name || acc.bank_name} ({acc.currency})
+                        </option>
+                      ))}
+                  </optgroup>
+                )}
               </SearchableSelect>
+              {viaMayorAccId && (
+                <div className="mt-2 p-2 rounded-xl border border-amber-200 bg-amber-50 text-[11px] text-amber-900 space-y-1.5">
+                  <p className="font-semibold">Sale por el Mayor: no se descuenta de ninguna cuenta de Detal.</p>
+                  <label className="block">
+                    <span className="font-semibold">Proveedor en Detal (el Mayor)</span>
+                    <select
+                      value={viaSupplierId}
+                      onChange={(e) => setViaSupplierId(e.target.value)}
+                      className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800"
+                    >
+                      <option value="">Elegir proveedor...</option>
+                      {detalSuppliers.map((s) => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="font-semibold">Cliente en el Mayor (Detal)</span>
+                    <select
+                      value={viaMayorClient}
+                      onChange={(e) => setViaMayorClient(e.target.value)}
+                      className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800"
+                    >
+                      <option value="">Elegir cliente...</option>
+                      {mayorClients.map((c) => (
+                        <option key={c.id} value={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {calculations.costUsd > 0 && (
+                    <p>
+                      La deuda con {detalSuppliers.find((s) => s.id === viaSupplierId)?.name || 'el proveedor'} sube $
+                      {formatCurrency(calculations.costUsd)}. En el Mayor queda una venta por cobrar a{' '}
+                      {viaMayorClient || 'Detal'} por ${formatCurrency(calculations.costUsd)}.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             <div>
@@ -1210,7 +1339,16 @@ export function MayorView({
                           </td>
                         )}
                         <td className="py-2.5 px-3 font-sans text-slate-500 whitespace-nowrap">
-                          {paidAcc ? paidAcc.name || paidAcc.bank_name : '-'}
+                          {isViaMayor(tx.paid_account_id) ? (
+                            <span className="text-amber-700 font-semibold text-[11px]">Sale por el Mayor</span>
+                          ) : paidAcc ? (
+                            paidAcc.name || paidAcc.bank_name
+                          ) : (
+                            '-'
+                          )}
+                          {detalTxIdFromMayorTx(tx.id) && (
+                            <span className="block text-[10px] text-amber-700 font-semibold">Venta de Detal</span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 font-sans text-slate-500 whitespace-nowrap">
                           {isPorCobrar ? (
@@ -1233,7 +1371,14 @@ export function MayorView({
                                   nameOptions: knownClientNames(appMode),
                                   accounts: accounts,
                                   accountFields: [
-                                    { key: 'paid_account_id', label: 'Cuenta de Salida', current: tx.paid_account_id },
+                                    {
+                                      key: 'paid_account_id',
+                                      label: 'Cuenta de Salida',
+                                      current: tx.paid_account_id,
+                                      lockedReason: isLinkedViaMayor(tx)
+                                        ? 'Salió por el Mayor: para cambiarla, anula la venta y regístrala de nuevo.'
+                                        : undefined,
+                                    },
                                     {
                                       key: 'received_account_id',
                                       label: 'Recibido Por',
@@ -1245,7 +1390,7 @@ export function MayorView({
                                     },
                                   ],
                                   rateFields:
-                                    tx.sell_price > 0 && tx.amount_ves > 0
+                                    !isLinkedViaMayor(tx) && tx.sell_price > 0 && tx.amount_ves > 0
                                       ? [
                                           { key: 'sell_price', label: 'Tasa de Venta', current: tx.sell_price },
                                           { key: 'buy_price', label: 'Tasa de Compra (Costo)', current: tx.buy_price || 0 },
