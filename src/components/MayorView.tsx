@@ -436,6 +436,27 @@ export function MayorView({
         return;
       }
     } else {
+      // Seguro contra anotar doble: si Detal ya creó esta venta (Sale por el Mayor), avisar antes de guardar
+      if (appMode === 'mayor') {
+        const repetida = mayorTxs.find(
+          (t) =>
+            t &&
+            detalTxIdFromMayorTx(t.id) !== null &&
+            t.date === txData.date &&
+            (t.currency || 'VES') === txData.currency &&
+            Math.abs((t.amount_ves || 0) - txData.amount_ves) < 0.005 &&
+            (t.client_name || '').trim().toUpperCase() === txData.client_name
+        );
+        if (
+          repetida &&
+          !confirm(
+            `Esta venta ya la anotó Detal: ${repetida.client_name}, ${formatRegionalAmount(repetida.amount_ves)} ${repetida.currency || 'VES'} del ${repetida.date}.\n\n` +
+              'Si la guardas otra vez queda DOBLE. ¿Seguro que es otra transferencia distinta?'
+          )
+        ) {
+          return;
+        }
+      }
       StorageService.addTransactionMayor(txData, appMode);
     }
 
