@@ -165,7 +165,8 @@ export function MayorView({
     if (!viaMayorClient) {
       const cli =
         mayorClients.find((c) => (c.name || '').toUpperCase() === (prefs.mayor_client || '').toUpperCase()) ||
-        mayorClients.find((c) => /BOL[IÍ]VARES\s+NUEVO/i.test(c.name || ''));
+        (mayorClients.find((c) => (c.name || '').trim().toUpperCase() === 'BS NUEVO') ||
+          mayorClients.find((c) => /^(BS\.?|BOL[IÍ]VARES)\s+NUEVO$/i.test((c.name || '').trim())));
       if (cli) setViaMayorClient(cli.name);
     }
   }, [viaMayorAccId, detalSuppliers, mayorClients, viaSupplierId, viaMayorClient]);
