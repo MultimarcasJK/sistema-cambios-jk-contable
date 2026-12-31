@@ -382,8 +382,8 @@ export function AccountStatementModal({
           thirdParty: `Proveedor: ${pay.supplier_name}`,
           reference: pay.reference || pay.notes || 'S/R',
           inflow: 0,
-          outflow: pay.amount_usd,
-          netAmount: -pay.amount_usd,
+          outflow: Number(pay.amount_currency) > 0 ? Number(pay.amount_currency) : pay.amount_usd,
+          netAmount: -(Number(pay.amount_currency) > 0 ? Number(pay.amount_currency) : pay.amount_usd),
           balanceAfter: 0,
         });
       }

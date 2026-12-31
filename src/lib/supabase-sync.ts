@@ -7,6 +7,8 @@ import {
   packClosureMeta,
   unpackClosureMeta,
   packCommissionAccount,
+  packPaymentCurrency,
+  unpackPaymentCurrency,
   unpackCommissionAccount,
   packPurchaseRate,
   unpackPurchaseRate,
@@ -781,7 +783,17 @@ export const SupabaseSyncService = {
     try {
       const { data, error } = await selectAllRows(table, '*', { column: 'date', ascending: false });
       if (error) return null;
-      return ((data || []) as any[]).map((row) => ({ ...row, created_at: createdAtOf(row) })) as SupplierPayment[];
+      return ((data || []) as any[]).map((row) => {
+        const pm = unpackPaymentCurrency(row.notes);
+        return {
+          ...row,
+          notes: pm.notes,
+          ...(pm.currency
+            ? { currency: pm.currency, amount_currency: pm.amount_currency, exchange_rate: pm.exchange_rate }
+            : {}),
+          created_at: createdAtOf(row),
+        };
+      }) as SupplierPayment[];
     } catch {
       return null;
     }
@@ -798,7 +810,12 @@ export const SupabaseSyncService = {
         supplier_name: payment.supplier_name,
         amount_usd: payment.amount_usd,
         account_id: payment.account_id || '',
-        notes: payment.reference || payment.notes || '',
+        notes: packPaymentCurrency(
+          payment.reference || payment.notes || '',
+          payment.currency,
+          payment.amount_currency,
+          payment.exchange_rate
+        ),
       });
     } catch (err) {
       /* warn */

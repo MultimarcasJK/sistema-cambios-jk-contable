@@ -312,12 +312,20 @@ export function SupplierHistoryModal({
             : '¿Deseas revertir y eliminar esta compra de inventario? Se ajustarán saldos y la deuda del proveedor.'
         )
       ) {
-        await StorageService.deleteSupplierPurchase(mov.originalId);
+        try {
+          await StorageService.deleteSupplierPurchase(mov.originalId);
+        } catch (err) {
+          if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
+        }
         if (onDataChange) onDataChange();
       }
     } else {
       if (confirm('¿Deseas revertir y eliminar este pago al proveedor? Se restaurará la deuda y el saldo de la cuenta.')) {
-        await StorageService.deleteSupplierPayment(mov.originalId);
+        try {
+          await StorageService.deleteSupplierPayment(mov.originalId);
+        } catch (err) {
+          if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
+        }
         if (onDataChange) onDataChange();
       }
     }

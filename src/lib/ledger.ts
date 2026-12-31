@@ -217,7 +217,7 @@ export function buildLedger(src: LedgerSources): Ledger {
   // Cuenta operativa → key + moneda (si fue borrada, se crea una cuenta "eliminada")
   const real = (accountId?: string): { key: string; moneda: string } | null => {
     // VIA_MAYOR: la venta salió por el Mayor; ninguna cuenta propia de esta unidad pierde dinero
-    if (!accountId || accountId === 'POR_COBRAR' || accountId === 'VIA_MAYOR') return null;
+    if (!accountId || accountId === 'POR_COBRAR' || accountId === 'VIA_MAYOR' || accountId === 'COBRO_MAYOR') return null;
     const acc = accById.get(accountId);
     const key = accountKey(accountId);
     if (!acc) {
@@ -408,7 +408,8 @@ export function buildLedger(src: LedgerSources): Ledger {
       const lines: LedgerLine[] = [];
       push(lines, 'CXP', 'USD', p.amount_usd, p.supplier_name);
       const acc = real(p.account_id);
-      if (acc && p.amount_usd > 0) push(lines, acc.key, acc.moneda, -p.amount_usd);
+      const out = Number(p.amount_currency) > 0 ? Number(p.amount_currency) : p.amount_usd;
+      if (acc && out > 0) push(lines, acc.key, acc.moneda, -out);
       add(
         {
           id: 'as-' + p.id,
