@@ -32,7 +32,7 @@ vi.mock('../src/lib/supabase-sync', () => {
 import { StorageService } from '@/lib/storage';
 import { setActor } from '@/lib/actor';
 import { buildLedger, entryIsBalanced } from '@/lib/ledger';
-import { cuotaDelMes, cuotasRestantes, estadoCuotas, estadoDeCuentaPrestamo, saldoPrestamo, totalesPorMoneda, unirPrestamos } from '@/lib/prestamos';
+import { cuotaDelMes, cuotasRestantes, estadoCuotas, estadoDeCuentaPrestamo, interesSugerido, saldoPrestamo, totalesPorMoneda, unirPrestamos } from '@/lib/prestamos';
 import { Prestamo } from '@/types';
 
 const MODE = 'mayor' as const;
@@ -220,5 +220,11 @@ describe('lógica de cuotas y unión', () => {
     expect(e.atrasadas).toEqual([]);
     expect(e.estado).toBe('pendiente');
     expect(estadoCuotas(nuevo, '2026-12-16').estado).toBe('por_vencer');
+  });
+
+  it('interés sugerido: saldo × tasa anual ÷ 12', () => {
+    expect(interesSugerido({ ...base, saldo_inicial: 7238.31, tasa_anual: 15.6 })).toBe(94.1);
+    expect(interesSugerido({ ...base, tasa_anual: undefined })).toBe(0);
+    expect(interesSugerido({ ...base, saldo_inicial: 0, tasa_anual: 20 })).toBe(0);
   });
 });

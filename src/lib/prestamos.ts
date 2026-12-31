@@ -232,3 +232,12 @@ export function estadoDeCuentaPrestamo(p: Prestamo, desde?: string, hasta?: stri
     saldoFinal: filas.length ? filas[filas.length - 1].saldo : saldoAnterior,
   };
 }
+
+// Interés aproximado de un mes con la tasa anual del crédito (saldo × tasa ÷ 12), en su moneda.
+// Es solo una sugerencia: el monto real lo da el banco.
+export function interesSugerido(p: Prestamo): number {
+  const tasa = Number(p.tasa_anual) || 0;
+  const saldo = saldoPrestamo(p);
+  if (!(tasa > 0) || !(saldo > 0)) return 0;
+  return r2((saldo * tasa) / 100 / 12);
+}
