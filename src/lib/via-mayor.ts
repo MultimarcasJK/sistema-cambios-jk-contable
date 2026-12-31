@@ -93,3 +93,12 @@ export function mayorDebtPaymentIdFor(supplierPaymentId: string): string {
 export function supplierPaymentIdFromDebtPayment(debtPaymentId: string): string | null {
   return debtPaymentId.startsWith('debtpay-vm-') ? debtPaymentId.slice(11) : null;
 }
+
+// Abono a proveedor (en Detal) creado desde un abono de cliente "Cobrado en el Mayor"
+export function supplierPaymentIdForAbono(debtPaymentId: string): string {
+  return 'pay-ab-' + debtPaymentId;
+}
+
+export function debtPaymentIdFromSupplierPayment(paymentId: string): string | null {
+  return paymentId.startsWith('pay-ab-') ? paymentId.slice(7) : null;
+}
