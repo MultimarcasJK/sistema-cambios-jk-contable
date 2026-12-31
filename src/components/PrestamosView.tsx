@@ -15,6 +15,7 @@ import {
   tipoLabel,
   saldoPrestamo,
   estadoCuotas,
+  interesSugerido,
   nombreMesCorto,
   cuotasPagadas,
   cuotasRestantes,
@@ -208,6 +209,7 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
       date: getEffectiveDate(appMode),
       account_id: tipo === 'cargo' ? '' : cuenta,
       total: tipo === 'pago' && p.cuota && cur === p.currency ? formatInputNumber(String(p.cuota)) : '',
+      interes: tipo === 'pago' && cur === p.currency && interesSugerido(p) > 0 ? formatInputNumber(interesSugerido(p).toFixed(2)) : '',
       tasa: tasaPorDefecto(cur),
       es_cuota: !!p.cuota,
       cargo_tipo: 'consumo',
@@ -715,6 +717,11 @@ export function PrestamosView({ accounts, appMode, dataVersion, onDataChange }: 
                   <div>
                     <label className={label}>De ese total, ¿cuánto son intereses? ({movCuenta?.currency || movPara.prestamo.currency})</label>
                     <input type="text" inputMode="decimal" placeholder="0.00 (déjalo vacío si no sabes)" value={mov.interes} onChange={(e) => setMov({ ...mov, interes: formatInputNumber(e.target.value) })} className={`${input} font-mono`} />
+                    {interesSugerido(movPara.prestamo) > 0 && (
+                      <p className="text-[10px] mt-1 text-amber-600 dark:text-amber-400">
+                        Sugerido con {movPara.prestamo.tasa_anual}% anual: {movPara.prestamo.currency} {fmt(interesSugerido(movPara.prestamo))}. Cámbialo por lo que diga tu comprobante del banco.
+                      </p>
+                    )}
                     <p className={`text-[10px] mt-1 ${muted}`}>Todo el pago se anota como gasto en Ingresos/Gastos. La deuda baja solo con lo que no son intereses.</p>
                   </div>
                 )}
