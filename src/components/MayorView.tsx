@@ -1652,7 +1652,7 @@ export function MayorView({
                       )}
                       <td className="py-2.5 px-3 text-slate-400 font-sans">-</td>
                       <td className="py-2.5 px-3 font-sans text-slate-600 truncate max-w-[140px]">
-                        {recvAcc ? recvAcc.name || recvAcc.bank_name : pay.account_id || 'Caja / Banco'}
+                        {recvAcc ? recvAcc.name || recvAcc.bank_name : isCobroMayor(pay.account_id) ? 'Cobrado en el Mayor' : pay.account_id || 'Caja / Banco'}
                       </td>
                       {isAdmin && (
                         <td className="py-2.5 px-3 text-center font-sans sticky right-0 bg-white group-hover:bg-slate-50 z-10 border-l border-slate-100 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] whitespace-nowrap">

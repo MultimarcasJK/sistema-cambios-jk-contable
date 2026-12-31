@@ -12,6 +12,7 @@ import { parseFormattedNumber } from '@/lib/formatters';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { INCOGNITO_NAME, isIncognito } from '@/lib/incognito';
 import { getUltimaCuentaAbono, setUltimaCuentaAbono } from '@/lib/ultima-cuenta-abono';
+import { COBRO_MAYOR, loadViaMayorPrefs, saveViaMayorPrefs } from '@/lib/via-mayor';
 
 interface AbonoModalProps {
   isOpen: boolean;
@@ -50,6 +51,41 @@ export function AbonoModal({
   const [paymentNotes, setPaymentNotes] = useState('');
 
   const availableCurrencies = useMemo(() => CurrencyService.getCurrencies(), []);
+
+  // "Cobrado en el Mayor" (solo en Detal): el cliente pagó en una cuenta del Mayor
+  const COBRO_PREFIX = COBRO_MAYOR + ':';
+  const cobroMayorAccId =
+    effectiveMode === 'detal' && paymentAccountId.startsWith(COBRO_PREFIX) ? paymentAccountId.slice(COBRO_PREFIX.length) : '';
+  const mayorAccounts = useMemo(
+    () => (effectiveMode === 'detal' && isOpen ? StorageService.getAccounts('mayor').filter((a) => a && a.is_active !== false) : []),
+    [effectiveMode, isOpen]
+  );
+  const detalSuppliers = useMemo(
+    () => (effectiveMode === 'detal' && isOpen ? StorageService.getSuppliers('detal').filter(Boolean) : []),
+    [effectiveMode, isOpen]
+  );
+  const mayorClients = useMemo(
+    () => (effectiveMode === 'detal' && isOpen ? StorageService.getClients('mayor').filter(Boolean) : []),
+    [effectiveMode, isOpen]
+  );
+  const [cobroSupplierId, setCobroSupplierId] = useState('');
+  const [cobroMayorClient, setCobroMayorClient] = useState('');
+  useEffect(() => {
+    if (!cobroMayorAccId) return;
+    const prefs = loadViaMayorPrefs();
+    if (!cobroSupplierId) {
+      const sup =
+        detalSuppliers.find((s) => s.id === prefs.supplier_id) ||
+        detalSuppliers.find((s) => (s.name || '').toUpperCase().includes('MAYOR'));
+      if (sup) setCobroSupplierId(sup.id);
+    }
+    if (!cobroMayorClient) {
+      const cli =
+        mayorClients.find((c) => (c.name || '').toUpperCase() === (prefs.mayor_client || '').toUpperCase()) ||
+        mayorClients.find((c) => (c.name || '').trim().toUpperCase() === 'BS NUEVO');
+      if (cli) setCobroMayorClient(cli.name);
+    }
+  }, [cobroMayorAccId, detalSuppliers, mayorClients, cobroSupplierId, cobroMayorClient]);
 
   // Determinar el deudor o saldo actual del cliente seleccionado
   const currentDebtor = useMemo(() => {
@@ -148,18 +184,56 @@ export function AbonoModal({
     const cleanNotes = paymentNotes.trim();
     const finalNotes = prefix ? (cleanNotes ? `${prefix}${cleanNotes}` : `${prefix}Abono / Saldo a favor recibido`) : (cleanNotes || undefined);
 
-    StorageService.addDebtPayment({
-      debtor_id: currentDebtor ? currentDebtor.id : 'deb-' + Date.now(),
-      client_name: finalClientName,
-      date: paymentDate,
-      amount: amountUsd,
-      currency: paymentCurrency,
-      amount_currency: amountCurr,
-      exchange_rate: rate,
-      account_id: paymentAccountId || undefined,
-      notes: finalNotes,
-    }, appMode);
-    setUltimaCuentaAbono(appMode, paymentAccountId);
+    if (cobroMayorAccId) {
+      const mayorAcc = mayorAccounts.find((a) => a.id === cobroMayorAccId);
+      const mayorCur = mayorAcc?.currency || 'USD';
+      const mayorIsUsd = mayorCur === 'USD' || mayorCur === 'USDT';
+      if (!mayorIsUsd && mayorCur !== paymentCurrency) {
+        alert(`La cuenta del Mayor es en ${mayorCur}: elige ${mayorCur} como moneda con la que paga el cliente.`);
+        return;
+      }
+      if (!cobroSupplierId || !cobroMayorClient.trim()) {
+        alert('Elige el proveedor de Detal (el Mayor) y el cliente del Mayor (Detal).');
+        return;
+      }
+      try {
+        StorageService.addAbonoCobroMayor(
+          {
+            debtor_id: currentDebtor ? currentDebtor.id : 'deb-' + Date.now(),
+            client_name: finalClientName,
+            date: paymentDate,
+            amount: amountUsd,
+            currency: paymentCurrency,
+            amount_currency: amountCurr,
+            exchange_rate: rate,
+            notes: finalNotes,
+          },
+          {
+            supplierId: cobroSupplierId,
+            mayorClientName: cobroMayorClient,
+            mayorAccountId: cobroMayorAccId,
+            mayorAmountCurrency: mayorIsUsd ? amountUsd : amountCurr,
+          }
+        );
+        saveViaMayorPrefs({ ...loadViaMayorPrefs(), supplier_id: cobroSupplierId, mayor_client: cobroMayorClient });
+      } catch (err) {
+        if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
+        return;
+      }
+    } else {
+      StorageService.addDebtPayment({
+        debtor_id: currentDebtor ? currentDebtor.id : 'deb-' + Date.now(),
+        client_name: finalClientName,
+        date: paymentDate,
+        amount: amountUsd,
+        currency: paymentCurrency,
+        amount_currency: amountCurr,
+        exchange_rate: rate,
+        account_id: paymentAccountId || undefined,
+        notes: finalNotes,
+      }, appMode);
+      setUltimaCuentaAbono(appMode, paymentAccountId);
+    }
 
     onSuccess();
     onClose();
@@ -167,7 +241,7 @@ export function AbonoModal({
 
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-2xl max-w-md w-full max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
           <div className="flex items-center space-x-2 text-purple-700">
             <ArrowDownLeft className="w-5 h-5" />
@@ -435,7 +509,50 @@ export function AbonoModal({
                       ))}
                   </optgroup>
                 )}
+                {mayorAccounts.length > 0 && (
+                  <optgroup label="Cobrado en el Mayor (cuentas del Mayor)">
+                    {mayorAccounts.map((acc) => (
+                      <option key={'cm-' + acc.id} value={COBRO_PREFIX + acc.id}>
+                        MAYOR · {acc.name || acc.bank_name} ({acc.currency})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </SearchableSelect>
+              {cobroMayorAccId && (
+                <div className="mt-2 p-2 rounded-xl border border-amber-200 bg-amber-50 text-[11px] text-amber-900 space-y-1.5">
+                  <p className="font-semibold">
+                    Cobrado en el Mayor: no sube ninguna cuenta de Detal. Cuenta como abono al proveedor (el Mayor) y en
+                    el Mayor entra el abono del cliente que representa a Detal.
+                  </p>
+                  <label className="block">
+                    <span className="font-semibold">Proveedor en Detal (el Mayor)</span>
+                    <select
+                      value={cobroSupplierId}
+                      onChange={(e) => setCobroSupplierId(e.target.value)}
+                      className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800"
+                    >
+                      <option value="">Elegir proveedor...</option>
+                      {detalSuppliers.map((s) => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="font-semibold">Cliente en el Mayor (Detal)</span>
+                    <select
+                      value={cobroMayorClient}
+                      onChange={(e) => setCobroMayorClient(e.target.value)}
+                      className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800"
+                    >
+                      <option value="">Elegir cliente...</option>
+                      {mayorClients.map((c) => (
+                        <option key={c.id} value={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
             </div>
           )}
 

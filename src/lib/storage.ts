@@ -1,4 +1,4 @@
-import { VIA_MAYOR, isViaMayor, isLinkedViaMayor, mayorTxIdFor, purchaseIdFor, detalTxIdFromMayorTx, usdFromAmount, COBRO_MAYOR, isCobroMayor, supplierPaymentIdFor, detalTxIdFromSupplierPayment, mayorDebtPaymentIdFor, supplierPaymentIdFromDebtPayment } from './via-mayor';
+import { VIA_MAYOR, isViaMayor, isLinkedViaMayor, mayorTxIdFor, purchaseIdFor, detalTxIdFromMayorTx, usdFromAmount, COBRO_MAYOR, isCobroMayor, supplierPaymentIdFor, detalTxIdFromSupplierPayment, mayorDebtPaymentIdFor, supplierPaymentIdFromDebtPayment, supplierPaymentIdForAbono, debtPaymentIdFromSupplierPayment } from './via-mayor';
 import {
   Account,
   TransactionDetal,
@@ -2828,6 +2828,9 @@ export const StorageService = {
     if (payment && !opts?.fromLinked && detalTxIdFromSupplierPayment(id)) {
       throw new Error('Este abono viene de una venta "Cobrado en el Mayor". Para quitarlo, anula esa venta en Ventas.');
     }
+    if (payment && !opts?.fromLinked && debtPaymentIdFromSupplierPayment(id)) {
+      throw new Error('Este abono viene de un abono de cliente "Cobrado en el Mayor". Para quitarlo, anula ese abono en Deudores.');
+    }
     const mirrorPay =
       payment && m === 'detal'
         ? this.getDebtPayments('mayor').find((p) => p.id === mayorDebtPaymentIdFor(id))
@@ -3026,6 +3029,47 @@ export const StorageService = {
       this.deleteTransactionMayor(detalTx.id, 'detal').catch(() => {});
       throw err;
     }
+  },
+
+  // Abono de un cliente de Detal que pagó en una cuenta del Mayor: baja su deuda en Detal sin subir
+  // ninguna cuenta de Detal, cuenta como abono al proveedor (el Mayor) y en el Mayor entra el abono
+  // del cliente que representa a Detal en esa cuenta.
+  addAbonoCobroMayor(
+    payment: Omit<DebtPayment, 'id' | 'created_at' | 'account_id'>,
+    link: { supplierId: string; mayorClientName: string; mayorAccountId: string; mayorAmountCurrency: number }
+  ): DebtPayment {
+    const supplier = this.getSuppliers('detal').find((s) => s && s.id === link.supplierId);
+    if (!supplier) throw new Error('Elige el proveedor de Detal que representa al Mayor.');
+    if (!(link.mayorClientName || '').trim()) throw new Error('Elige el cliente del Mayor que representa a Detal.');
+    if (!this.getAccounts('mayor').some((a) => a.id === link.mayorAccountId))
+      throw new Error('No se encontró la cuenta del Mayor donde entró el dinero.');
+    this.assertDayOpen(payment.date, 'detal', 'registrar un abono');
+    this.assertDayOpen(payment.date, 'mayor', 'registrar el abono enlazado en el Mayor');
+    const saved = this.addDebtPayment({ ...payment, account_id: COBRO_MAYOR }, 'detal');
+    try {
+      this.addSupplierPayment(
+        {
+          date: saved.date,
+          supplier_id: supplier.id,
+          supplier_name: supplier.name,
+          amount_usd: saved.amount,
+          reference: `Abono de ${saved.client_name} cobrado en cuenta del Mayor`,
+        },
+        'detal',
+        {
+          id: supplierPaymentIdForAbono(saved.id),
+          mayorMirror: {
+            client_name: link.mayorClientName,
+            account_id: link.mayorAccountId,
+            amount_currency: link.mayorAmountCurrency,
+          },
+        }
+      );
+    } catch (err) {
+      this.deleteDebtPayment(saved.id, 'detal').catch(() => {});
+      throw err;
+    }
+    return saved;
   },
 
   // Venta de Detal cuya transferencia sale de una cuenta del Mayor (ver lib/via-mayor.ts).
@@ -4144,7 +4188,7 @@ export const StorageService = {
         ? newPayment.amount_currency
         : newPayment.amount;
 
-    if (newPayment.account_id && amountToCredit > 0) {
+    if (newPayment.account_id && !isCobroMayor(newPayment.account_id) && amountToCredit > 0) {
       this.updateAccountBalance(newPayment.account_id, amountToCredit, m);
     }
 
@@ -4290,7 +4334,10 @@ export const StorageService = {
     const linkedSupplierPay = m === 'mayor' && pay && !opts?.fromLinked ? supplierPaymentIdFromDebtPayment(id) : null;
     if (linkedSupplierPay && this.getSupplierPayments('detal').some((p) => p.id === linkedSupplierPay)) {
       const detalTxId = detalTxIdFromSupplierPayment(linkedSupplierPay);
-      if (detalTxId && this.getTransactionsMayor('detal').some((t) => t.id === detalTxId)) {
+      const detalAbonoId = debtPaymentIdFromSupplierPayment(linkedSupplierPay);
+      if (detalAbonoId && this.getDebtPayments('detal').some((p) => p.id === detalAbonoId)) {
+        await this.deleteDebtPayment(detalAbonoId, 'detal', closedDayReason);
+      } else if (detalTxId && this.getTransactionsMayor('detal').some((t) => t.id === detalTxId)) {
         await this.deleteTransactionMayor(detalTxId, 'detal');
       } else {
         await this.deleteSupplierPayment(linkedSupplierPay, 'detal', { fromLinked: true });
@@ -4331,12 +4378,19 @@ export const StorageService = {
           ? pay.amount_currency
           : pay.amount;
 
-      if (pay.account_id && amountToRevert > 0) {
+      if (pay.account_id && !isCobroMayor(pay.account_id) && amountToRevert > 0) {
         this.updateAccountBalance(pay.account_id, -amountToRevert, m);
       }
     }
     saveToStorage(this.getDebtPaymentsKey(m), all.filter((p) => p.id !== id));
     await SupabaseSyncService.deleteDebtPayment(id, m).catch(() => {});
+    // Abono "Cobrado en el Mayor": se anulan también el abono al proveedor y el del Mayor
+    if (pay && m === 'detal' && isCobroMayor(pay.account_id)) {
+      const linkedId = supplierPaymentIdForAbono(id);
+      if (this.getSupplierPayments('detal').some((p) => p.id === linkedId)) {
+        await this.deleteSupplierPayment(linkedId, 'detal', { fromLinked: true });
+      }
+    }
   },
 
   async deleteDebtor(id: string, mode?: AppMode, clientName?: string): Promise<void> {

@@ -17,7 +17,7 @@ vi.mock('../src/lib/supabase-sync', () => {
 import { StorageService } from '@/lib/storage';
 import { setActor } from '@/lib/actor';
 import { buildLedger, entryIsBalanced } from '@/lib/ledger';
-import { COBRO_MAYOR, mayorDebtPaymentIdFor, supplierPaymentIdFor } from '@/lib/via-mayor';
+import { COBRO_MAYOR, mayorDebtPaymentIdFor, supplierPaymentIdFor, supplierPaymentIdForAbono } from '@/lib/via-mayor';
 import { packPaymentCurrency, unpackPaymentCurrency } from '@/lib/client-fee';
 
 function acc(id: string, currency: string, balance: number): Account {
@@ -169,5 +169,50 @@ describe('venta de Detal cobrada en el Mayor', () => {
     const led = buildLedger(StorageService.getLedgerSources());
     expect(led.asientos.every(entryIsBalanced)).toBe(true);
     expect(led.cuadre.every((c) => Math.abs(c.diferencia) < 0.005)).toBe(true);
+  });
+});
+
+describe('abono de cliente de Detal cobrado en el Mayor', () => {
+  const deudaDetal = () =>
+    StorageService.getDebtors('detal').find((d) => d.client_name === 'CLIENTE PRUEBA')?.current_debt ?? 0;
+
+  function abonar() {
+    return StorageService.addAbonoCobroMayor(
+      {
+        debtor_id: '',
+        client_name: 'CLIENTE PRUEBA',
+        date: '2026-12-31',
+        amount: 50,
+        currency: 'COP',
+        amount_currency: 200000,
+        exchange_rate: 4000,
+      },
+      { supplierId: 'sup-m', mayorClientName: 'CLIENTE DETAL', mayorAccountId: 'may-cop', mayorAmountCurrency: 200000 }
+    );
+  }
+
+  it('baja la deuda del cliente sin subir cuentas de Detal y anota los abonos enlazados', () => {
+    abonar();
+    expect(deudaDetal()).toBe(-50);
+    expect(bal('detal', 'det-usd')).toBe(1000);
+    expect(deudaProveedor()).toBe(-50);
+    expect(bal('mayor', 'may-cop')).toBe(200000);
+    expect(deudaCliente()).toBe(-50);
+  });
+
+  it('al anular desde Detal o desde el Mayor se deshace todo', async () => {
+    const a = abonar();
+    await StorageService.deleteDebtPayment(a.id, 'detal');
+    expect(deudaDetal()).toBe(0);
+    expect(deudaProveedor()).toBe(0);
+    expect(bal('mayor', 'may-cop')).toBe(0);
+
+    const b = abonar();
+    await expect(StorageService.deleteSupplierPayment(supplierPaymentIdForAbono(b.id), 'detal')).rejects.toThrow();
+    await StorageService.deleteDebtPayment(mayorDebtPaymentIdFor(supplierPaymentIdForAbono(b.id)), 'mayor');
+    expect(StorageService.getDebtPayments('detal')).toHaveLength(0);
+    expect(deudaDetal()).toBe(0);
+    expect(deudaProveedor()).toBe(0);
+    expect(deudaCliente()).toBe(0);
   });
 });
