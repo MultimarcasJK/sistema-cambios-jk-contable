@@ -22,7 +22,7 @@ import { commissionInAccountCurrency, commissionOutOfAccount } from '@/lib/commi
 import { knownClientNames, openEditRecord, runEdit } from '@/components/EditRecordModal';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { isDarkFor } from '@/lib/theme';
-import { VIA_MAYOR, isViaMayor, isLinkedViaMayor, detalTxIdFromMayorTx, loadViaMayorPrefs, saveViaMayorPrefs } from '@/lib/via-mayor';
+import { COBRO_MAYOR, isCobroMayor, VIA_MAYOR, isViaMayor, isLinkedViaMayor, detalTxIdFromMayorTx, loadViaMayorPrefs, saveViaMayorPrefs } from '@/lib/via-mayor';
 import { adjustRateForUsdtPct, parseUsdtPct, currencyUsesUsdtPct, usdtPctNote, loadSavedUsdtPct, saveUsdtPct } from '@/lib/usdt-premium';
 
 
@@ -151,10 +151,21 @@ export function MayorView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [appMode, accounts, viaMayorAccId]
   );
+  // "Cobrado en el Mayor" (solo en Detal): el cliente pagó en una cuenta del Mayor
+  const COBRO_PREFIX = COBRO_MAYOR + ':';
+  const cobroMayorAccId =
+    appMode === 'detal' && formData.received_account_id.startsWith(COBRO_PREFIX)
+      ? formData.received_account_id.slice(COBRO_PREFIX.length)
+      : '';
+  const cobroMayorAcc = mayorAccounts.find((a) => a.id === cobroMayorAccId);
+  const cobroCurrency = cobroMayorAcc?.currency || 'USD';
+  const cobroNeedsAmount = !!cobroMayorAcc && cobroCurrency !== 'USD' && cobroCurrency !== 'USDT';
+  const [cobroAmountCurr, setCobroAmountCurr] = useState('');
+  const linkActive = !!viaMayorAccId || !!cobroMayorAccId;
   const [viaSupplierId, setViaSupplierId] = useState('');
   const [viaMayorClient, setViaMayorClient] = useState('');
   useEffect(() => {
-    if (!viaMayorAccId) return;
+    if (!linkActive) return;
     const prefs = loadViaMayorPrefs();
     if (!viaSupplierId) {
       const sup =
@@ -169,7 +180,7 @@ export function MayorView({
           mayorClients.find((c) => /^(BS\.?|BOL[IÍ]VARES)\s+NUEVO$/i.test((c.name || '').trim())));
       if (cli) setViaMayorClient(cli.name);
     }
-  }, [viaMayorAccId, detalSuppliers, mayorClients, viaSupplierId, viaMayorClient]);
+  }, [linkActive, detalSuppliers, mayorClients, viaSupplierId, viaMayorClient]);
 
   useEffect(() => {
     setFormData((prev) => ({
@@ -336,7 +347,7 @@ export function MayorView({
     const tx = mayorTxs.find((t) => t.id === id);
     const linked = !!tx && isLinkedViaMayor(tx);
     const msg = linked
-      ? '¿Deseas eliminar esta venta? Salió por el Mayor, así que también se anulan la venta de Detal, su deuda con el proveedor y la venta por cobrar en el Mayor.'
+      ? '¿Deseas eliminar esta venta? Está enlazada con el Mayor, así que también se anula todo lo que se anotó en el otro lado (venta, deuda o abono con el proveedor y con el cliente del Mayor).'
       : '¿Deseas eliminar esta transacción de venta? Si generó deuda o movió saldos, se revertirá automáticamente.';
     if (confirm(msg)) {
       try {
@@ -406,7 +417,7 @@ export function MayorView({
       buy_price: buy,
       sell_price: sell,
       total_to_pay: total,
-      received_account_id: isPorCobrar ? 'POR_COBRAR' : formData.received_account_id,
+      received_account_id: isPorCobrar ? 'POR_COBRAR' : cobroMayorAccId ? COBRO_MAYOR : formData.received_account_id,
       amount_received: received,
       payment_status: paymentStatus,
       paid_account_id: formData.paid_account_id || undefined,
@@ -420,6 +431,24 @@ export function MayorView({
       notes: [formData.notes, pctNote].filter((n) => n && n.trim()).join(' · '),
     };
 
+    if (linkActive && (!viaSupplierId || !viaMayorClient.trim())) {
+      alert('Elige el proveedor de Detal (el Mayor) y el cliente del Mayor (Detal).');
+      return;
+    }
+    let cobroAmt = 0;
+    if (cobroMayorAccId) {
+      if (!(received > 0)) {
+        alert('Escribe cuánto pagó el cliente (Cantidad Abonada en USD).');
+        return;
+      }
+      cobroAmt = cobroNeedsAmount ? parseFormattedNumber(cobroAmountCurr) : received;
+      if (!(cobroAmt > 0)) {
+        alert(`Escribe cuánto entró a la cuenta del Mayor en ${cobroCurrency}.`);
+        return;
+      }
+    }
+    let savedTx: TransactionMayor | null = null;
+
     if (viaMayorAccId) {
       if (!(buy > 0)) {
         alert('Para que salga por el Mayor hace falta la Tasa de Compra: es lo que te cobra el Mayor.');
@@ -432,7 +461,7 @@ export function MayorView({
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { paid_account_id: _p, commission_account: _c, ...detalTx } = txData;
       try {
-        StorageService.addVentaViaMayor({
+        savedTx = StorageService.addVentaViaMayor({
           detalTx,
           supplierId: viaSupplierId,
           mayorClientName: viaMayorClient,
@@ -440,7 +469,7 @@ export function MayorView({
           costUsd: calculations.costUsd,
           mayorBuyPrice: RatesService.getRateInfo(selectedCurrency, 'mayor').costRate,
         });
-        saveViaMayorPrefs({ supplier_id: viaSupplierId, mayor_client: viaMayorClient });
+        saveViaMayorPrefs({ ...loadViaMayorPrefs(), supplier_id: viaSupplierId, mayor_client: viaMayorClient });
       } catch (err) {
         if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
         return;
@@ -467,8 +496,25 @@ export function MayorView({
           return;
         }
       }
-      StorageService.addTransactionMayor(txData, appMode);
+      savedTx = StorageService.addTransactionMayor(txData, appMode);
     }
+
+    if (cobroMayorAccId && savedTx) {
+      try {
+        StorageService.linkCobroMayor(savedTx, {
+          supplierId: viaSupplierId,
+          mayorClientName: viaMayorClient,
+          mayorAccountId: cobroMayorAccId,
+          amountCurrency: cobroAmt,
+        });
+        saveViaMayorPrefs({ ...loadViaMayorPrefs(), supplier_id: viaSupplierId, mayor_client: viaMayorClient });
+      } catch (err) {
+        if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
+        onDataChange();
+        return;
+      }
+    }
+    setCobroAmountCurr('');
 
     setFormData((prev) => ({
       date: prev.date,
@@ -947,7 +993,68 @@ export function MayorView({
                     </option>
                   ))}
                 </optgroup>
+                {mayorAccounts.length > 0 && (
+                  <optgroup label="Cobrado en el Mayor (cuentas del Mayor)">
+                    {mayorAccounts.map((acc) => (
+                      <option key={'cm-' + acc.id} value={COBRO_PREFIX + acc.id}>
+                        MAYOR · {acc.name || acc.bank_name} ({acc.currency})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </SearchableSelect>
+              {cobroMayorAccId && (
+                <div className="mt-2 p-2 rounded-xl border border-amber-200 bg-amber-50 text-[11px] text-amber-900 space-y-1.5">
+                  <p className="font-semibold">
+                    Cobrado en el Mayor: no sube ninguna cuenta de Detal. Cuenta como abono a{' '}
+                    {detalSuppliers.find((s) => s.id === viaSupplierId)?.name || 'el proveedor'} y en el Mayor entra el
+                    abono de {viaMayorClient || 'Detal'}.
+                  </p>
+                  {!viaMayorAccId && (
+                    <>
+                      <label className="block">
+                        <span className="font-semibold">Proveedor en Detal (el Mayor)</span>
+                        <select
+                          value={viaSupplierId}
+                          onChange={(e) => setViaSupplierId(e.target.value)}
+                          className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800"
+                        >
+                          <option value="">Elegir proveedor...</option>
+                          {detalSuppliers.map((s) => (
+                            <option key={s.id} value={s.id}>{s.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="font-semibold">Cliente en el Mayor (Detal)</span>
+                        <select
+                          value={viaMayorClient}
+                          onChange={(e) => setViaMayorClient(e.target.value)}
+                          className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800"
+                        >
+                          <option value="">Elegir cliente...</option>
+                          {mayorClients.map((c) => (
+                            <option key={c.id} value={c.name}>{c.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                  {cobroNeedsAmount && (
+                    <label className="block">
+                      <span className="font-semibold">Entró a esa cuenta ({cobroCurrency})</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="0.00"
+                        value={cobroAmountCurr}
+                        onChange={(e) => setCobroAmountCurr(formatInputNumber(e.target.value))}
+                        className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800 font-mono"
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
 
             <div>
@@ -1391,6 +1498,8 @@ export function MayorView({
                         <td className="py-2.5 px-3 font-sans text-slate-500 whitespace-nowrap">
                           {isPorCobrar ? (
                             <span className="text-rose-600 font-semibold text-[11px]">Por Cobrar</span>
+                          ) : isCobroMayor(tx.received_account_id) ? (
+                            <span className="text-amber-700 font-semibold text-[11px]">Cobrado en el Mayor</span>
                           ) : recvAcc ? (
                             recvAcc.name || recvAcc.bank_name
                           ) : (
@@ -1414,7 +1523,7 @@ export function MayorView({
                                       label: 'Cuenta de Salida',
                                       current: tx.paid_account_id,
                                       lockedReason: isLinkedViaMayor(tx)
-                                        ? 'Salió por el Mayor: para cambiarla, anula la venta y regístrala de nuevo.'
+                                        ? 'Venta enlazada con el Mayor: para cambiarla, anula la venta y regístrala de nuevo.'
                                         : undefined,
                                     },
                                     {
@@ -1424,7 +1533,9 @@ export function MayorView({
                                       lockedReason:
                                         !tx.received_account_id || tx.received_account_id === 'POR_COBRAR'
                                           ? 'Por Cobrar: registra un abono para cobrarla.'
-                                          : undefined,
+                                          : isLinkedViaMayor(tx)
+                                            ? 'Venta enlazada con el Mayor: para cambiarla, anula la venta y regístrala de nuevo.'
+                                            : undefined,
                                     },
                                   ],
                                   rateFields:

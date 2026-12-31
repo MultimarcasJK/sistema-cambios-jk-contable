@@ -139,6 +139,11 @@ export interface SupplierPayment {
   // sale de la cuenta de desembolso y queda registrada como gasto aparte.
   commission_usd?: number;
   commission_expense_id?: string;
+  // Moneda de la cuenta de desembolso: lo que salió de la cuenta en su moneda y la tasa a USD.
+  // Sin estos datos (pagos viejos) se descontaba amount_usd tal cual.
+  currency?: Currency;
+  amount_currency?: number;
+  exchange_rate?: number;
   created_at?: string;
 }
 

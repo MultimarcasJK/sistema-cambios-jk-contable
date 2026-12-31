@@ -38,6 +38,7 @@ import { localDateStr } from '@/lib/dates';
 import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
 import { PinnableDateInput } from '@/components/PinnableDateInput';
 import { SearchableSelect } from '@/components/SearchableSelect';
+import { loadViaMayorPrefs, saveViaMayorPrefs } from '@/lib/via-mayor';
 
 interface SuppliersProps {
   accounts: Account[];
@@ -75,6 +76,63 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentCommission, setPaymentCommission] = useState('');
   const [paymentDate, setPaymentDate] = useState(() => getEffectiveDate(appMode));
+  // Moneda de la cuenta de desembolso: si no es USD/USDT se pide el monto en esa moneda y la tasa
+  const [paymentAmountCurr, setPaymentAmountCurr] = useState('');
+  const [paymentRate, setPaymentRate] = useState('');
+  // Solo en Detal: anotar también el abono en el Mayor (cliente que representa a Detal)
+  const [mirrorOn, setMirrorOn] = useState(false);
+  const [mirrorClient, setMirrorClient] = useState('');
+  const [mirrorAccountId, setMirrorAccountId] = useState('');
+  const [mirrorAmountCurr, setMirrorAmountCurr] = useState('');
+  const payAcc = accounts.find((a) => a.id === paymentAccountId);
+  const payCurrency = payAcc?.currency || 'USD';
+  const payIsForeign = !!payAcc && payCurrency !== 'USD' && payCurrency !== 'USDT';
+  const mayorAccountsForMirror = useMemo(
+    () => (appMode === 'detal' ? StorageService.getAccounts('mayor').filter((a) => a && a.is_active !== false) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [appMode, paymentModalSupplier]
+  );
+  const mayorClientsForMirror = useMemo(
+    () => (appMode === 'detal' ? StorageService.getClients('mayor').filter(Boolean) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [appMode, paymentModalSupplier]
+  );
+  const mirrorAcc = mayorAccountsForMirror.find((a) => a.id === mirrorAccountId);
+  const mirrorCurrency = mirrorAcc?.currency || 'USD';
+  const mirrorNeedsAmount =
+    !!mirrorAcc && mirrorCurrency !== 'USD' && mirrorCurrency !== 'USDT' && mirrorCurrency !== (payIsForeign ? payCurrency : 'USD');
+
+  // Al abrir el abono: en Detal, si el proveedor es el Mayor, se propone anotarlo también en el Mayor
+  useEffect(() => {
+    if (!paymentModalSupplier) return;
+    setPaymentAmountCurr('');
+    setPaymentRate('');
+    setMirrorAmountCurr('');
+    if (appMode !== 'detal') {
+      setMirrorOn(false);
+      return;
+    }
+    const prefs = loadViaMayorPrefs();
+    const esMayor =
+      paymentModalSupplier.id === prefs.supplier_id || (paymentModalSupplier.name || '').toUpperCase().includes('MAYOR');
+    setMirrorOn(esMayor);
+    const cli =
+      mayorClientsForMirror.find((c) => (c.name || '').toUpperCase() === (prefs.mayor_client || '').toUpperCase()) ||
+      mayorClientsForMirror.find((c) => (c.name || '').trim().toUpperCase() === 'BS NUEVO');
+    setMirrorClient(cli ? cli.name : '');
+    const lastAcc = prefs.mirror_account_id && mayorAccountsForMirror.find((a) => a.id === prefs.mirror_account_id);
+    setMirrorAccountId(lastAcc ? lastAcc.id : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentModalSupplier]);
+
+  // Monto en la moneda de la cuenta ÷ tasa = USD que baja de la deuda (EUR multiplica)
+  const syncUsdFromCurrency = (amountStr: string, rateStr: string) => {
+    const amt = parseFormattedNumber(amountStr);
+    const rate = parseFormattedNumber(rateStr);
+    if (amt > 0 && rate > 0) {
+      setPaymentAmount(formatInputNumber((payCurrency === 'EUR' ? amt * rate : amt / rate).toFixed(2)));
+    }
+  };
 
   // Cada vez que se abre el pago, arranca con la fecha fija (o la de hoy)
   useEffect(() => {
@@ -253,15 +311,62 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
       return;
     }
 
-    StorageService.addSupplierPayment({
-      date: paymentDate,
-      supplier_id: paymentModalSupplier.id,
-      supplier_name: paymentModalSupplier.name,
-      amount_usd: amount,
-      account_id: paymentAccountId || undefined,
-      reference: paymentReference,
-      commission_usd: commission > 0 ? commission : undefined,
-    });
+    const amountCurr = payIsForeign ? parseFormattedNumber(paymentAmountCurr) : 0;
+    if (payIsForeign && !(amountCurr > 0)) {
+      alert(`Escribe cuánto salió de la cuenta en ${payCurrency} y la tasa.`);
+      return;
+    }
+    let mayorMirror: { client_name: string; account_id: string; amount_currency: number } | undefined;
+    if (appMode === 'detal' && mirrorOn) {
+      if (!mirrorClient.trim() || !mirrorAccountId) {
+        alert('Elige el cliente del Mayor (Detal) y la cuenta del Mayor donde entró el dinero.');
+        return;
+      }
+      const mirrorAmt = mirrorNeedsAmount
+        ? parseFormattedNumber(mirrorAmountCurr)
+        : mirrorCurrency === 'USD' || mirrorCurrency === 'USDT'
+          ? amount
+          : amountCurr;
+      if (!(mirrorAmt > 0)) {
+        alert(`Escribe cuánto entró a la cuenta del Mayor en ${mirrorCurrency}.`);
+        return;
+      }
+      mayorMirror = { client_name: mirrorClient, account_id: mirrorAccountId, amount_currency: mirrorAmt };
+    }
+
+    try {
+      StorageService.addSupplierPayment(
+        {
+          date: paymentDate,
+          supplier_id: paymentModalSupplier.id,
+          supplier_name: paymentModalSupplier.name,
+          amount_usd: amount,
+          account_id: paymentAccountId || undefined,
+          reference: paymentReference,
+          commission_usd: commission > 0 ? commission : undefined,
+          ...(payIsForeign
+            ? {
+                currency: payCurrency,
+                amount_currency: amountCurr,
+                exchange_rate: parseFormattedNumber(paymentRate) || undefined,
+              }
+            : {}),
+        },
+        appMode,
+        mayorMirror ? { mayorMirror } : undefined
+      );
+    } catch (err) {
+      if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
+      return;
+    }
+    if (mayorMirror) {
+      saveViaMayorPrefs({
+        ...loadViaMayorPrefs(),
+        supplier_id: paymentModalSupplier.id,
+        mayor_client: mirrorClient,
+        mirror_account_id: mirrorAccountId,
+      });
+    }
 
     setPaymentModalSupplier(null);
     setPaymentAmount('');
@@ -332,7 +437,11 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
 
   const handleDeletePurchase = async (id: string) => {
     if (confirm('¿Deseas eliminar esta compra de inventario? Se revertirá la deuda al proveedor y el saldo ingresado a la cuenta.')) {
-      await StorageService.deleteSupplierPurchase(id);
+      try {
+        await StorageService.deleteSupplierPurchase(id);
+      } catch (err) {
+        if ((err as Error).name !== 'DiaCerradoError') alert((err as Error).message);
+      }
       onDataChange();
     }
   };
@@ -1128,6 +1237,48 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
                 </SearchableSelect>
               </div>
 
+              {payIsForeign && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Sale de la cuenta ({payCurrency}) *
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      value={paymentAmountCurr}
+                      onChange={(e) => {
+                        const v = formatInputNumber(e.target.value);
+                        setPaymentAmountCurr(v);
+                        syncUsdFromCurrency(v, paymentRate);
+                      }}
+                      className="w-full text-sm border border-slate-300 rounded-xl px-3 py-2 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Tasa ({payCurrency === 'EUR' ? 'USD por 1 EUR' : `${payCurrency} por 1 USD`})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      value={paymentRate}
+                      onChange={(e) => {
+                        const v = formatInputNumber(e.target.value);
+                        setPaymentRate(v);
+                        syncUsdFromCurrency(paymentAmountCurr, v);
+                      }}
+                      className="w-full text-sm border border-slate-300 rounded-xl px-3 py-2 font-mono"
+                    />
+                  </div>
+                  <p className="col-span-2 text-[10px] text-slate-500">
+                    La cuenta baja en {payCurrency} y la deuda baja en USD (el monto de arriba).
+                  </p>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Comisión del Banco / Wallet (Opcional)
@@ -1152,6 +1303,58 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
                   );
                 })()}
               </div>
+
+              {appMode === 'detal' && (
+                <div className="p-2.5 rounded-xl border border-amber-200 bg-amber-50 text-[11px] text-amber-900 space-y-1.5">
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input type="checkbox" checked={mirrorOn} onChange={(e) => setMirrorOn(e.target.checked)} />
+                    Anotar también en el Mayor (abono del cliente que representa a Detal)
+                  </label>
+                  {mirrorOn && (
+                    <>
+                      <label className="block">
+                        <span className="font-semibold">Cliente en el Mayor</span>
+                        <select
+                          value={mirrorClient}
+                          onChange={(e) => setMirrorClient(e.target.value)}
+                          className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800"
+                        >
+                          <option value="">Elegir cliente...</option>
+                          {mayorClientsForMirror.map((c) => (
+                            <option key={c.id} value={c.name}>{c.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="font-semibold">Cuenta del Mayor donde entró</span>
+                        <select
+                          value={mirrorAccountId}
+                          onChange={(e) => setMirrorAccountId(e.target.value)}
+                          className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800"
+                        >
+                          <option value="">Elegir cuenta...</option>
+                          {mayorAccountsForMirror.map((a) => (
+                            <option key={a.id} value={a.id}>{a.name || a.bank_name} ({a.currency})</option>
+                          ))}
+                        </select>
+                      </label>
+                      {mirrorNeedsAmount && (
+                        <label className="block">
+                          <span className="font-semibold">Entró a esa cuenta ({mirrorCurrency})</span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="0.00"
+                            value={mirrorAmountCurr}
+                            onChange={(e) => setMirrorAmountCurr(formatInputNumber(e.target.value))}
+                            className="mt-0.5 w-full border border-amber-300 rounded-lg px-2 py-1 bg-white text-slate-800 font-mono"
+                          />
+                        </label>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Referencia</label>

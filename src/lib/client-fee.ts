@@ -131,3 +131,36 @@ export function unpackGastoFijo(notes: string | undefined): { notes: string; gas
   if (!m) return { notes: raw };
   return { notes: raw.replace(FIJO_TAG_RE, ' ').trim(), gasto_fijo_id: m[1] };
 }
+
+// Pagos a proveedores: la tabla no tiene columnas de moneda, así que lo que salió de la cuenta
+// en su moneda y la tasa viajan como marca dentro de "notes".
+const PAGMON_TAG_RE = /\s*\[PAGMON:([A-Z]{2,6})\|AMT:(-?\d+(?:\.\d+)?(?:e-?\d+)?)\|TASA:(-?\d+(?:\.\d+)?(?:e-?\d+)?)\]\s*/;
+
+export function packPaymentCurrency(
+  notes: string | undefined,
+  currency?: string,
+  amountCurrency?: number,
+  rate?: number
+): string {
+  const clean = (notes || '').replace(PAGMON_TAG_RE, ' ').trim();
+  if (!currency || !(Number(amountCurrency) > 0)) return clean;
+  const tag = `[PAGMON:${currency}|AMT:${Number(amountCurrency)}|TASA:${Number(rate) || 1}]`;
+  return clean ? `${clean} ${tag}` : tag;
+}
+
+export function unpackPaymentCurrency(notes: string | undefined): {
+  notes: string;
+  currency?: string;
+  amount_currency?: number;
+  exchange_rate?: number;
+} {
+  const raw = notes || '';
+  const m = raw.match(PAGMON_TAG_RE);
+  if (!m) return { notes: raw };
+  return {
+    notes: raw.replace(PAGMON_TAG_RE, ' ').trim(),
+    currency: m[1],
+    amount_currency: Number(m[2]) || undefined,
+    exchange_rate: Number(m[3]) || undefined,
+  };
+}
