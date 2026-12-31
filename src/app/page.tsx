@@ -43,6 +43,9 @@ import { LoginView } from '@/components/LoginView';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { isDarkFor, themeAttrFor, useThemeChoice } from '@/lib/theme';
 
+// Tablas del Mayor que también se mantienen al día estando en modo Detal
+const MAYOR_TABLAS_EN_DETAL = ['mayor_cuentas', 'mayor_clientes'];
+
 export default function Home() {
   useThemeChoice(); // vuelve a pintar al cambiar claro/oscuro
   const { user, profile, isLoading: isAuthLoading } = useAuth();
@@ -195,6 +198,12 @@ export default function Home() {
         StorageService.syncFromSupabase(currentMode)
           .then(() => refreshData(currentMode))
           .catch(() => {});
+        // En Detal se usan cuentas y clientes del Mayor ("Sale por el Mayor", "Cobrado en el Mayor")
+        if (currentMode === 'detal') {
+          StorageService.syncTableFromSupabase(MAYOR_TABLAS_EN_DETAL, 'mayor')
+            .then(() => refreshData(currentMode))
+            .catch(() => {});
+        }
       };
 
       // Al volver a la pestaña o a la ventana: sincronizar, pero como mucho una vez cada 30 s
@@ -225,11 +234,26 @@ export default function Home() {
       // Se juntan TODAS las tablas que avisan en el medio segundo (un pago a proveedor toca cuentas,
       // gastos, pagos y proveedores); antes solo se sincronizaba la última y las otras se perdían.
       let realtimeTimer: ReturnType<typeof setTimeout> | null = null;
+      let mayorTimer: ReturnType<typeof setTimeout> | null = null;
       const tablasPendientes = new Set<string>();
       const realtimeChannel = supabase
         ?.channel('jk-cambios')
         .on('postgres_changes', { event: '*', schema: 'public' }, (payload) => {
           const currentMode = StorageService.getAppMode();
+          // En Detal también se siguen las cuentas y clientes del Mayor
+          if (currentMode === 'detal' && MAYOR_TABLAS_EN_DETAL.includes(payload.table)) {
+            if (document.visibilityState !== 'visible') {
+              ultimaSync = 0;
+              return;
+            }
+            if (mayorTimer) clearTimeout(mayorTimer);
+            mayorTimer = setTimeout(() => {
+              StorageService.syncTableFromSupabase(MAYOR_TABLAS_EN_DETAL, 'mayor')
+                .then(() => refreshData(StorageService.getAppMode()))
+                .catch(() => {});
+            }, 500);
+            return;
+          }
           if (!payload.table?.startsWith(`${currentMode}_`)) return;
           if (payload.table === `${currentMode}_auditoria`) return;
           if (document.visibilityState !== 'visible') {
@@ -262,6 +286,7 @@ export default function Home() {
         clearInterval(supabaseInterval);
         clearInterval(ratesInterval);
         if (realtimeTimer) clearTimeout(realtimeTimer);
+        if (mayorTimer) clearTimeout(mayorTimer);
         if (realtimeChannel) supabase?.removeChannel(realtimeChannel);
       };
     } catch (err) {
