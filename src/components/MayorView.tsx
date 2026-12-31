@@ -322,6 +322,16 @@ export function MayorView({
     }
   };
 
+  // Ventas del Mayor creadas desde Detal: nombre del cliente de Detal (de la venta enlazada o de la nota)
+  const detalClientOf = (tx: TransactionMayor): string => {
+    const detalId = detalTxIdFromMayorTx(tx.id);
+    if (!detalId) return '';
+    const linked = appMode === 'mayor' ? StorageService.getTransactionsMayor('detal').find((t) => t.id === detalId) : undefined;
+    if (linked?.client_name) return linked.client_name;
+    const m = (tx.notes || '').match(/Venta de Detal a (.+?): sale por el Mayor/i);
+    return m ? m[1].trim() : '';
+  };
+
   const handleDeleteTx = async (id: string) => {
     const tx = mayorTxs.find((t) => t.id === id);
     const linked = !!tx && isLinkedViaMayor(tx);
@@ -469,7 +479,8 @@ export function MayorView({
       sell_price: prev.sell_price,
       received_account_id: 'POR_COBRAR',
       amount_received: '',
-      paid_account_id: prev.paid_account_id,
+      // Tras una venta "Sale por el Mayor" la salida queda vacía, para que la siguiente no salga por el Mayor sin querer
+      paid_account_id: prev.paid_account_id.startsWith(VIA_PREFIX) ? '' : prev.paid_account_id,
       commission: '0',
       client_fee: '',
       is_vip: false,
@@ -1277,6 +1288,11 @@ export function MayorView({
                           {tx.is_vip && (
                             <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300">
                               ★ VIP
+                            </span>
+                          )}
+                          {detalClientOf(tx) && (
+                            <span className="block text-[10px] font-semibold text-amber-700">
+                              Cliente Detal: {detalClientOf(tx)}
                             </span>
                           )}
                         </td>
