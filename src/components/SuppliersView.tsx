@@ -125,6 +125,19 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paymentModalSupplier]);
 
+  // Esc cierra la ventana de abono
+  useEffect(() => {
+    if (!paymentModalSupplier) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPaymentModalSupplier(null);
+        setPaymentCommission('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [paymentModalSupplier]);
+
   // Monto en la moneda de la cuenta ÷ tasa = USD que baja de la deuda (EUR multiplica)
   const syncUsdFromCurrency = (amountStr: string, rateStr: string) => {
     const amt = parseFormattedNumber(amountStr);
@@ -1180,8 +1193,21 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
       {/* Modal para pagar a proveedor */}
       {paymentModalSupplier && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900 mb-1">Registrar Pago / Abono a Proveedor</h3>
+          {/* Nunca más alta que la pantalla: se baja con la rueda o el dedo y los botones quedan fijos abajo */}
+          <div className="relative bg-white rounded-2xl max-w-sm w-full max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain px-5 pt-5 shadow-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentModalSupplier(null);
+                setPaymentCommission('');
+              }}
+              title="Cerrar (Esc)"
+              aria-label="Cerrar"
+              className="absolute top-3 right-3 w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-sm font-bold cursor-pointer"
+            >
+              ✕
+            </button>
+            <h3 className="text-base font-bold text-slate-900 mb-1 pr-8">Registrar Pago / Abono a Proveedor</h3>
             <p className="text-xs text-slate-500 mb-4">
               Proveedor: <span className="font-bold text-slate-800">{paymentModalSupplier.name}</span> • Deuda actual: ${paymentModalSupplier.current_debt_usd.toFixed(2)} USD
             </p>
@@ -1367,7 +1393,7 @@ export function SuppliersView({ accounts, suppliers, onDataChange }: SuppliersPr
                 />
               </div>
 
-              <div className="flex justify-end space-x-2 pt-2">
+              <div className="sticky bottom-0 -mx-5 px-5 py-3 bg-white border-t border-slate-100 flex justify-end space-x-2">
                 <button
                   type="button"
                   onClick={() => {
