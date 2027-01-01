@@ -392,6 +392,17 @@ export const RatesService = {
     return info.costRate > 0 ? String(info.costRate) : null;
   },
 
+  // Tasa para recibir esa moneda y pagar dólares (columna "Tasa Recibo" + su margen, la misma del bot).
+  // 0 si no hay tasa para esa moneda. No aplica a USD, USDT ni EUR.
+  tasaReciboPara(currency: string, mode: AppMode = 'detal'): number {
+    const c = (currency || '').toUpperCase();
+    if (!c || c === 'USD' || c === 'USDT' || c === 'EUR') return 0;
+    const entry = this.findRateEntry(c);
+    if (!entry || this.isCajaDolar(entry)) return 0;
+    const t = this.calcularTasaRecibo(entry, mode);
+    return t > 0 ? Number(t.toFixed(4)) : 0;
+  },
+
   findRateEntry(currency: string, rates?: LiveRate[]): LiveRate | undefined {
     const list = rates || this.getCachedRates();
     const cleanCurr = (currency || '').toUpperCase();

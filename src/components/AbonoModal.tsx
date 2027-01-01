@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Account, Client, Currency, Debtor } from '@/types';
 import { CurrencyService } from '@/lib/currencies';
 import { StorageService } from '@/lib/storage';
+import { RatesService } from '@/lib/rates-service';
 import { ArrowDownLeft, X } from 'lucide-react';
 import { localDateStr } from '@/lib/dates';
 import { getEffectiveDate, usePinnedDate } from '@/lib/pinned-date';
@@ -354,7 +355,11 @@ export function AbonoModal({
               onChange={(e) => {
                 const newCurr = e.target.value as Currency;
                 setPaymentCurrency(newCurr);
-                handleAmountCurrencyChange(paymentAmountCurrency, paymentRate, newCurr);
+                // Por defecto, la tasa de recibir de la app (la misma del bot); se puede cambiar a mano
+                const tasaApp = RatesService.tasaReciboPara(newCurr, effectiveMode);
+                const nextRate = tasaApp > 0 ? String(tasaApp) : paymentRate;
+                if (tasaApp > 0) setPaymentRate(nextRate);
+                handleAmountCurrencyChange(paymentAmountCurrency, nextRate, newCurr);
               }}
               className="w-full text-xs font-bold border border-slate-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
             >
